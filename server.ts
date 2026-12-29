@@ -3389,6 +3389,53 @@ async function startServer() {
     res.json({ ok: true, sent: true });
   });
 
+  app.post('/api/orders/sms-notify', jsonBody, async (req, res) => {
+    const clientIp = req.ip || 'unknown';
+    if (!checkOrderNotifyRateLimit(clientIp)) {
+      res.status(429).json({ ok: false, error: 'Too many requests.' });
+      return;
+    }
+    const body = (req.body ?? {}) as {
+      orderNumber?: unknown;
+      customerName?: unknown;
+      customerPhone?: unknown;
+      total?: unknown;
+      estimatedDelivery?: unknown;
+    };
+    const rawPhone = typeof body.customerPhone === 'string' ? body.customerPhone.trim() : '';
+    const phoneDigits = normalizeBdPhoneDigits(rawPhone);
+    if (!phoneDigits) {
+      res.status(400).json({ ok: false, error: 'Valid customer phone number is required.' });
+      return;
+    }
+    const orderNumber =
+      typeof body.orderNumber === 'string' && body.orderNumber.trim()
+        ? body.orderNumber.trim().slice(0, 64)
+        : 'NEW-ORDER';
+    const customerName =
+      typeof body.customerName === 'string' && body.customerName.trim()
+        ? body.customerName.trim().slice(0, 80)
+        : 'Customer';
+    const total = Number(body.total);
+    const totalText = Number.isFinite(total) && total > 0 ? ` Total: BDT ${Math.round(total).toLocaleString('en-US')}.` : '';
+    const etaText =
+      typeof body.estimatedDelivery === 'string' && body.estimatedDelivery.trim()
+        ? ` Est. delivery: ${body.estimatedDelivery.trim().slice(0, 60)}.`
+        : '';
+    const message = `Hi ${customerName}, your order ${orderNumber} at Best Laptop BD is confirmed.${totalText}${etaText} Thank you!`;
+
+    const result = await dispatchOrderOtpSms(phoneDigits, message);
+    if (!result.configured) {
+      res.json({ ok: true, skipped: true, reason: 'SMS gateway not configured.' });
+      return;
+    }
+    if (!result.ok) {
+      res.status(502).json({ ok: false, error: result.error });
+      return;
+    }
+    res.json({ ok: true, sent: true });
+  });
+
   app.post('/api/orders/whatsapp-notify', jsonBody, async (req, res) => {
     const clientIp = req.ip || 'unknown';
     if (!checkOrderNotifyRateLimit(clientIp)) {

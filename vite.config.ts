@@ -13,6 +13,7 @@ export default defineConfig(({mode}) => {
     process.env.GOOGLE_MAPS_API_KEY ||
     '';
   return {
+    base: process.env.VITE_BASE_PATH || '/',
     define: {
       __GOOGLE_MAPS_API_KEY__: JSON.stringify(mapsKey),
     },

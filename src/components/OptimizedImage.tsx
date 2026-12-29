@@ -11,6 +11,15 @@ interface OptimizedImageProps
  * Lazy-loaded image wrapper with built-in shimmer loading skeleton
  * and async decoding. Set `priority={true}` only for above-the-fold LCP hero images.
  */
+function resolvePublicAssetUrl(src?: string): string | undefined {
+  if (!src) return src;
+  const base = import.meta.env.BASE_URL || '/';
+  if (base === '/' || (!src.startsWith('/assets/') && !src.startsWith('/src/assets/'))) {
+    return src;
+  }
+  return `${base.replace(/\/+$/, '')}${src}`;
+}
+
 export function OptimizedImage({
   src,
   alt,
@@ -24,6 +33,7 @@ export function OptimizedImage({
 }: OptimizedImageProps) {
   const imgRef = useRef<HTMLImageElement | null>(null);
   const [loaded, setLoaded] = useState(false);
+  const resolvedSrc = resolvePublicAssetUrl(src);
 
   useEffect(() => {
     const el = imgRef.current;
@@ -32,7 +42,7 @@ export function OptimizedImage({
     } else {
       setLoaded(false);
     }
-  }, [src]);
+  }, [resolvedSrc]);
 
   return (
     <span className={`block ${wrapperClassName}`}>
@@ -44,7 +54,7 @@ export function OptimizedImage({
       )}
       <img
         ref={imgRef}
-        src={src}
+        src={resolvedSrc}
         alt={alt}
         loading={priority ? 'eager' : 'lazy'}
         decoding={priority ? 'sync' : 'async'}

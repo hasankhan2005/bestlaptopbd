@@ -201,12 +201,31 @@ function upsertFavicon(href: string) {
   el.href = href;
 }
 
+const APP_BASE_PREFIX = (import.meta.env.BASE_URL || '/').replace(/\/+$/, '');
+
+function stripAppBase(pathname: string): string {
+  const clean = pathname.replace(/\/+$/, '') || '/';
+  if (!APP_BASE_PREFIX) return clean;
+  if (clean.toLowerCase() === APP_BASE_PREFIX.toLowerCase()) return '/';
+  if (clean.toLowerCase().startsWith(`${APP_BASE_PREFIX.toLowerCase()}/`)) {
+    return clean.slice(APP_BASE_PREFIX.length) || '/';
+  }
+  return clean;
+}
+
+function appRouteUrl(pathAndQuery: string): string {
+  if (!APP_BASE_PREFIX) return pathAndQuery;
+  if (pathAndQuery === '/') return `${APP_BASE_PREFIX}/`;
+  if (pathAndQuery.startsWith('/?')) return `${APP_BASE_PREFIX}/${pathAndQuery.slice(1)}`;
+  return `${APP_BASE_PREFIX}${pathAndQuery.startsWith('/') ? '' : '/'}${pathAndQuery}`;
+}
+
 function extractProductKeyFromLocation(): string | null {
   if (typeof window === 'undefined') return null;
   const params = new URLSearchParams(window.location.search);
   const queryProduct = params.get('product')?.trim();
   if (queryProduct) return queryProduct;
-  const match = window.location.pathname.match(/^\/product\/([^/]+)\/?$/i);
+  const match = stripAppBase(window.location.pathname).match(/^\/product\/([^/]+)\/?$/i);
   if (match && match[1]) {
     try {
       return decodeURIComponent(match[1]).trim();
@@ -232,7 +251,7 @@ function extractAdminTabFromLocation(): {
   if (tabParam && ADMIN_ONLY_TABS.includes(tabParam as NavTab)) {
     return { isAdminUrl: true, requestedTab: tabParam as NavTab };
   }
-  const cleanPath = window.location.pathname.replace(/\/+$/, '').toLowerCase() || '/';
+  const cleanPath = stripAppBase(window.location.pathname).toLowerCase() || '/';
   if (cleanPath === '/admin') {
     return { isAdminUrl: true, requestedTab: null };
   }
@@ -286,7 +305,7 @@ function extractAdminTabFromLocation(): {
 
 function isServicingCenterLocation(): boolean {
   if (typeof window === 'undefined') return false;
-  const cleanPath = window.location.pathname.replace(/\/+$/, '').toLowerCase() || '/';
+  const cleanPath = stripAppBase(window.location.pathname).toLowerCase() || '/';
   if (cleanPath === '/servicing-center') return true;
   const params = new URLSearchParams(window.location.search);
   return (params.get('page') || '').trim().toLowerCase() === 'servicing-center';
@@ -568,7 +587,7 @@ function StoreAppShell() {
           setPendingUrlProductKey(null);
           setSelectedProductId(null);
           setActiveTab(keepTab);
-          window.history.replaceState({}, '', `/?tab=${keepTab}`);
+          window.history.replaceState({}, '', appRouteUrl(`/?tab=${keepTab}`));
           notify('Admin Panel থেকে Home Page দেখতে নতুন ট্যাব (New Tab) ওপেন করুন।', 'info');
           return;
         }
@@ -601,7 +620,7 @@ function StoreAppShell() {
             window.history.replaceState(
               {},
               '',
-              fallback === 'storefront' ? '/' : `/?tab=${fallback}`
+              appRouteUrl(fallback === 'storefront' ? '/' : `/?tab=${fallback}`)
             );
           } else {
             setActiveTab(requestedTab);
@@ -646,7 +665,7 @@ function StoreAppShell() {
         if (ADMIN_ONLY_TABS.includes(activeTab) && adminUnlocked) {
           sessionStorage.setItem(ADMIN_ACTIVE_TAB_KEY, activeTab);
           if (!extractAdminTabFromLocation().isAdminUrl) {
-            window.history.replaceState({}, '', `/?tab=${activeTab}`);
+            window.history.replaceState({}, '', appRouteUrl(`/?tab=${activeTab}`));
           }
         } else if (!adminUnlocked) {
           sessionStorage.removeItem(ADMIN_ACTIVE_TAB_KEY);
@@ -672,7 +691,7 @@ function StoreAppShell() {
           window.history.replaceState(
             {},
             '',
-            fallback === 'storefront' ? '/' : `/?tab=${fallback}`
+            appRouteUrl(fallback === 'storefront' ? '/' : `/?tab=${fallback}`)
           );
         } else {
           setActiveTab(target);
@@ -710,7 +729,7 @@ function StoreAppShell() {
           window.history.replaceState(
             {},
             '',
-            fallback === 'storefront' ? '/' : `/?tab=${fallback}`
+            appRouteUrl(fallback === 'storefront' ? '/' : `/?tab=${fallback}`)
           );
         }
       }
@@ -1081,7 +1100,7 @@ function StoreAppShell() {
     if (ADMIN_ONLY_TABS.includes(activeTab)) {
       setActiveTab('storefront');
       if (typeof window !== 'undefined') {
-        window.history.replaceState({}, '', '/');
+        window.history.replaceState({}, '', appRouteUrl('/'));
       }
     }
   };
@@ -1098,7 +1117,7 @@ function StoreAppShell() {
     if (ADMIN_ONLY_TABS.includes(activeTab)) {
       setActiveTab('storefront');
       if (typeof window !== 'undefined') {
-        window.history.replaceState({}, '', '/');
+        window.history.replaceState({}, '', appRouteUrl('/'));
       }
     }
   };
@@ -1122,7 +1141,7 @@ function StoreAppShell() {
         window.history.replaceState(
           {},
           '',
-          resolvedTab === 'storefront' ? '/' : `/?tab=${resolvedTab}`
+          appRouteUrl(resolvedTab === 'storefront' ? '/' : `/?tab=${resolvedTab}`)
         );
       }
       window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -1146,7 +1165,7 @@ function StoreAppShell() {
         ? activeTab
         : readSavedAdminTab() ?? (adminRole === 'staff' ? defaultStaffTab : 'dashboard');
       if (typeof window !== 'undefined' && ADMIN_ONLY_TABS.includes(keepTab)) {
-        window.history.replaceState({}, '', `/?tab=${keepTab}`);
+        window.history.replaceState({}, '', appRouteUrl(`/?tab=${keepTab}`));
       }
       notify('Admin Panel থেকে Home Page দেখতে নতুন ট্যাব (New Tab) ওপেন করুন।', 'info');
       return;
@@ -1167,17 +1186,17 @@ function StoreAppShell() {
     if (tab !== 'product-detail' && typeof window !== 'undefined') {
       setPendingUrlProductKey(null);
       if (ADMIN_ONLY_TABS.includes(tab)) {
-        window.history.replaceState({}, '', `/?tab=${tab}`);
+        window.history.replaceState({}, '', appRouteUrl(`/?tab=${tab}`));
       } else if (tab === 'servicing-center') {
         if (!isServicingCenterLocation()) {
-          window.history.pushState({}, '', '/servicing-center');
+          window.history.pushState({}, '', appRouteUrl('/servicing-center'));
         }
       } else if (
         extractProductKeyFromLocation() ||
         extractAdminTabFromLocation().isAdminUrl ||
         isServicingCenterLocation()
       ) {
-        window.history.pushState({}, '', '/');
+        window.history.pushState({}, '', appRouteUrl('/'));
       }
     }
     setActiveTab(tab);
@@ -1218,7 +1237,7 @@ function StoreAppShell() {
       typeof window !== 'undefined' &&
       (extractProductKeyFromLocation() || isServicingCenterLocation())
     ) {
-      window.history.pushState({}, '', '/');
+      window.history.pushState({}, '', appRouteUrl('/'));
     }
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -1251,7 +1270,7 @@ function StoreAppShell() {
     }
     setPendingUrlProductKey(null);
     if (typeof window !== 'undefined' && extractProductKeyFromLocation()) {
-      window.history.pushState({}, '', '/');
+      window.history.pushState({}, '', appRouteUrl('/'));
     }
     setActiveTab('category-page');
     window.scrollTo({ top: 0, behavior: 'smooth' });
