@@ -678,6 +678,7 @@ interface StoreContextValue {
   sessionRestoreReady: boolean;
   ownerPinUnlock: (pin: string) => Promise<{ ok: boolean; error?: string; notConfigured?: boolean }>;
   ownerSetupPin: (pin: string) => Promise<{ ok: boolean; error?: string }>;
+  unlockOwnerWithFirebase: () => { ok: boolean; error?: string };
   ownerPinLock: () => void;
   currentActor: AuditActor;
 }
@@ -3243,6 +3244,35 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     [clearLocalStaffState]
   );
 
+  const unlockOwnerWithFirebase = useCallback((): { ok: boolean; error?: string } => {
+    const user = auth.currentUser;
+    if (!user) {
+      return { ok: false, error: 'Please sign in with an authorized admin account first.' };
+    }
+    if (!isEmailAllowedAdmin(user.email, state.settings.allowedAdminEmails)) {
+      return {
+        ok: false,
+        error: `Access denied: ${user.email || 'this account'} is not an authorized admin email.`,
+      };
+    }
+    if (!user.emailVerified) {
+      return {
+        ok: false,
+        error: 'Please verify your email address before accessing the Admin Panel.',
+      };
+    }
+    clearLocalStaffState();
+    ownerSessionUnlockedRef.current = true;
+    setOwnerSessionUnlocked(true);
+    ownerHydratedRef.current = true;
+    try {
+      sessionStorage.setItem(ADMIN_UNLOCK_STORAGE_KEY, '1');
+    } catch {
+      // ignore storage errors
+    }
+    return { ok: true };
+  }, [clearLocalStaffState, state.settings.allowedAdminEmails]);
+
   // Restore active Owner PIN or Staff HttpOnly cookie session + public storefront on initial page load
   useEffect(() => {
     let active = true;
@@ -5439,6 +5469,22 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       return { ok: true };
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
+      if (msg.includes('auth/unauthorized-domain')) {
+        const host = typeof window !== 'undefined' ? window.location.hostname : 'this domain';
+        return {
+          ok: false,
+          error: `Domain "${host}" is not authorized in Firebase yet. Add it under Firebase Console → Authentication → Settings → Authorized domains.`,
+        };
+      }
+      if (msg.includes('auth/popup-blocked')) {
+        return {
+          ok: false,
+          error: 'Sign-in popup was blocked by your browser. Please allow popups for this site and try again.',
+        };
+      }
+      if (msg.includes('auth/popup-closed-by-user') || msg.includes('auth/cancelled-popup-request')) {
+        return { ok: false, error: 'Sign-in cancelled. Please try again.' };
+      }
       return { ok: false, error: msg };
     }
   }, [state.settings.allowedAdminEmails]);
@@ -11406,6 +11452,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         sessionRestoreReady,
         ownerPinUnlock,
         ownerSetupPin,
+        unlockOwnerWithFirebase,
         ownerPinLock,
         customerProfile,
         customerProfileLoading,

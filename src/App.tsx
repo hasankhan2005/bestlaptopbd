@@ -1319,19 +1319,19 @@ function StoreAppShell() {
                 </div>
                 <div className="space-y-1">
                   <h1 className="text-xl font-bold tracking-tight text-white">
-                    Owner PIN Access
+                    Admin Panel Access
                   </h1>
                   <p className="text-xs text-slate-300">
                     {state.settings.shopName || 'Best Laptop BD'}
                     <span className="mx-1.5 text-slate-500" aria-hidden="true">·</span>
-                    Admin Panel
+                    Owner Sign In
                   </p>
                 </div>
               </div>
 
               <div className="p-7 space-y-5 text-center">
                 <p className="text-sm text-slate-600 leading-relaxed">
-                  Enter your Owner PIN (or create one on first login) to open the dashboard, orders, products, Users &amp; Roles, and shop settings.
+                  Sign in with your Owner PIN or authorized Google / Email admin account to open the dashboard, orders, products, Users &amp; Roles, and shop settings.
                 </p>
                 <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-center gap-3">
                   <button
@@ -1340,7 +1340,7 @@ function StoreAppShell() {
                     className="flex-1 min-h-[46px] inline-flex items-center justify-center gap-2 px-5 py-2.5 bg-[#3749BB] hover:bg-[#2a3998] text-white text-sm font-semibold rounded-xl transition-colors whitespace-nowrap cursor-pointer"
                   >
                     <Lock className="w-4 h-4 shrink-0" />
-                    <span>Enter Owner PIN</span>
+                    <span>Sign In to Admin Panel</span>
                   </button>
                   <a
                     href={appRouteUrl('/')}
