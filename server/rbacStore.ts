@@ -1976,11 +1976,14 @@ export function syncOwnerWorkspaceSnapshot(input: {
   moduleUpdatedAt?: Record<string, number>;
   ownerPin?: string;
 }): { pendingOps: PendingSyncOp[]; mirroredOrders: CustomerOrder[]; skippedEmptyOverwrite?: boolean } {
-  if (typeof input.ownerPin === 'string' && input.ownerPin.trim().length >= 4) {
+  if (typeof input.ownerPin === 'string') {
     const cleanPin = input.ownerPin.trim();
-    const { salt, hash } = hashPassword(cleanPin);
-    rbacState.ownerPinSalt = salt;
-    rbacState.ownerPinHash = hash;
+    if (cleanPin.length >= 4 && cleanPin.length <= 64) {
+      const { salt, hash } = hashPassword(cleanPin);
+      rbacState.ownerPinSalt = salt;
+      rbacState.ownerPinHash = hash;
+      ownerPinAttemptWindow.clear();
+    }
   }
 
   const isPatch = input.mode === 'patch';

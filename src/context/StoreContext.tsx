@@ -3123,6 +3123,15 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           },
           body: JSON.stringify({ pin }),
         });
+        const contentType = res.headers.get('content-type') || '';
+        const isJson = contentType.includes('application/json');
+        if ((res.status === 404 || res.status === 405) && !isJson) {
+          return {
+            ok: false,
+            error:
+              'Owner PIN server API is unavailable on this static host. Open the live server URL to sign in as Owner.',
+          };
+        }
         const data = (await res.json().catch(() => ({}))) as {
           ok?: boolean;
           token?: string;
@@ -3199,6 +3208,15 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           },
           body: JSON.stringify({ pin }),
         });
+        const contentType = res.headers.get('content-type') || '';
+        const isJson = contentType.includes('application/json');
+        if ((res.status === 404 || res.status === 405) && !isJson) {
+          return {
+            ok: false,
+            error:
+              'Owner PIN server API is unavailable on this static host. Open the live server URL to set up Owner PIN.',
+          };
+        }
         const data = (await res.json().catch(() => ({}))) as {
           ok?: boolean;
           token?: string;
@@ -9203,10 +9221,17 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       } else if (staffUserRef.current) {
         mirrorStaffWorkspacePatch('settings', { shopMeta: buildServerShopMetaPayload(merged) });
       }
+      const changingOwnerPin =
+        updates.adminPin !== undefined && updates.adminPin.trim().length >= 4;
       if (!staffUserRef.current && (isFirebaseAdmin || ownerSessionUnlockedRef.current || updates.adminPin !== undefined)) {
         void getOwnerAuthHeader()
-          .then((token) => {
-            if (!token && !ownerSessionUnlockedRef.current) return;
+          .then(async (token) => {
+            if (!token && !ownerSessionUnlockedRef.current) {
+              if (changingOwnerPin && !options?.silent) {
+                notify('Sign in as Owner first to update your Owner PIN.', 'error');
+              }
+              return;
+            }
             const headers: Record<string, string> = {
               'Content-Type': 'application/json',
               'X-Requested-With': 'BestLaptopBD',
@@ -9214,7 +9239,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
             if (token) {
               headers.Authorization = `Bearer ${token}`;
             }
-            return fetch('/api/owner/workspace-sync', {
+            const res = await fetch('/api/owner/workspace-sync', {
               method: 'POST',
               credentials: 'include',
               keepalive: true,
@@ -9224,16 +9249,25 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
                 clientHydrated: true,
                 moduleUpdatedAt: Object.fromEntries(locallyTouchedConfigRef.current.entries()),
                 shopMeta: buildServerShopMetaPayload(merged),
-                ...(updates.adminPin !== undefined && updates.adminPin.trim().length >= 4
-                  ? { ownerPin: updates.adminPin.trim() }
-                  : {}),
+                ...(changingOwnerPin ? { ownerPin: updates.adminPin!.trim() } : {}),
               }),
             });
+            if (changingOwnerPin && !res.ok && !options?.silent) {
+              const errJson = (await res.json().catch(() => ({}))) as { error?: string };
+              notify(
+                errJson.error || 'Could not update Owner PIN on the server.',
+                'error'
+              );
+            }
           })
-          .catch(() => undefined);
+          .catch(() => {
+            if (changingOwnerPin && !options?.silent) {
+              notify('Network error updating Owner PIN on the server.', 'error');
+            }
+          });
       }
       if (!options?.silent) {
-        notify('Shop settings saved');
+        notify(changingOwnerPin ? 'Shop settings & Owner PIN saved' : 'Shop settings saved');
       }
     },
     [isFirebaseAdmin, markConfigTouched, mirrorStaffWorkspacePatch, getOwnerAuthHeader, notify]

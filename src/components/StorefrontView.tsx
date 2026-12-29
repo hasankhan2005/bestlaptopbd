@@ -4,7 +4,6 @@ import {
   Bell,
   ChevronLeft,
   ChevronRight,
-  ExternalLink,
   Laptop,
   MapPin,
   MessageSquareWarning,
@@ -53,7 +52,6 @@ interface StorefrontViewProps {
   onSearchChange: (q: string) => void;
   onNavigate: (tab: NavTab) => void;
   onOpenProduct: (productId: string) => void;
-  onOpenAdminPanel?: () => void;
   previewMode?: boolean;
   onOpenCategoryPage?: (opts: {
     label: string;
@@ -134,7 +132,6 @@ export function StorefrontView({
   onSearchChange,
   onNavigate,
   onOpenProduct,
-  onOpenAdminPanel,
   previewMode = false,
   onOpenCategoryPage,
 }: StorefrontViewProps) {
@@ -1922,29 +1919,6 @@ export function StorefrontView({
               <span>
                 {footerConfig.tagline || `Powered By: ${settings.shopName}`}
               </span>
-              {!previewMode && (
-                <a
-                  href={
-                    typeof window !== 'undefined'
-                      ? `${window.location.pathname}?tab=admin`
-                      : '/?tab=admin'
-                  }
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  onClick={(e) => {
-                    if (e.metaKey || e.ctrlKey || e.shiftKey) return;
-                    if (!e.currentTarget.getAttribute('href') && onOpenAdminPanel) {
-                      e.preventDefault();
-                      onOpenAdminPanel();
-                    }
-                  }}
-                  title="Open Admin Panel in a new tab (Home Page stays open here)"
-                  className="inline-flex items-center gap-1 text-slate-400 hover:text-white underline underline-offset-2 cursor-pointer"
-                >
-                  <span>Admin Panel</span>
-                  <ExternalLink className="w-3 h-3" />
-                </a>
-              )}
             </div>
           </div>
         </footer>

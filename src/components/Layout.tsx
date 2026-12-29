@@ -691,7 +691,9 @@ export function Layout({
   const [pinModalOpen, setPinModalOpen] = useState(false);
   const [loginMode, setLoginMode] = useState<'owner' | 'staff'>('owner');
   const [pinInput, setPinInput] = useState('');
+  const [pinConfirmInput, setPinConfirmInput] = useState('');
   const [ownerPinNeedsSetup, setOwnerPinNeedsSetup] = useState(false);
+  const [ownerPinBackendOffline, setOwnerPinBackendOffline] = useState(false);
   const [ownerPinSubmitting, setOwnerPinSubmitting] = useState(false);
   const [pinError, setPinError] = useState('');
   const [showPin, setShowPin] = useState(false);
@@ -806,6 +808,7 @@ export function Layout({
         setAdminDrawerOpen(true);
       } else {
         setPinInput('');
+        setPinConfirmInput('');
         setPinError('');
         setShowPin(false);
         if (invitePrefill) {
@@ -836,14 +839,25 @@ export function Layout({
   useEffect(() => {
     if (!pinModalOpen || adminUnlocked) return;
     let active = true;
+    setOwnerPinBackendOffline(false);
     void fetch('/api/owner/pin-status')
-      .then((res) => (res.ok ? res.json() : null))
-      .then((json: { configured?: boolean } | null) => {
+      .then(async (res) => {
+        const ct = res.headers.get('content-type') || '';
+        if (!res.ok || !ct.includes('application/json')) {
+          if (active && (res.status === 404 || res.status === 405 || !ct.includes('application/json'))) {
+            setOwnerPinBackendOffline(true);
+          }
+          return null;
+        }
+        return (await res.json()) as { configured?: boolean };
+      })
+      .then((json) => {
         if (!active || !json) return;
         setOwnerPinNeedsSetup(json.configured === false);
+        setOwnerPinBackendOffline(false);
       })
       .catch(() => {
-        // ignore network hiccup
+        if (active) setOwnerPinBackendOffline(true);
       });
     return () => {
       active = false;
@@ -1036,6 +1050,7 @@ export function Layout({
       setAdminDrawerOpen(true);
     } else {
       setPinInput('');
+      setPinConfirmInput('');
       setPinError('');
       setShowPin(false);
       if (invitePrefill) {
@@ -1065,8 +1080,12 @@ export function Layout({
     setOwnerPinSubmitting(true);
     try {
       if (ownerPinNeedsSetup) {
-        if (trimmedPin.length < 4) {
-          setPinError('Pin Number must be at least 4 characters.');
+        if (trimmedPin.length < 4 || trimmedPin.length > 64) {
+          setPinError('Owner PIN must be between 4 and 64 characters.');
+          return;
+        }
+        if (pinConfirmInput.trim() !== trimmedPin) {
+          setPinError('PINs do not match. Please enter the same PIN in both fields.');
           return;
         }
         const setupRes = await ownerSetupPin(trimmedPin);
@@ -1078,10 +1097,11 @@ export function Layout({
         onUnlockAdmin(!isAdminView, 'owner');
         setPinModalOpen(false);
         setPinInput('');
+        setPinConfirmInput('');
         setPinError('');
         setAdminDrawerOpen(false);
         onConsumeInvitePrefill?.();
-        notify('Owner Admin Panel unlocked.', 'success');
+        notify('Owner PIN created & Admin Panel unlocked.', 'success');
         return;
       }
 
@@ -1090,29 +1110,15 @@ export function Layout({
         onUnlockAdmin(!isAdminView, 'owner');
         setPinModalOpen(false);
         setPinInput('');
+        setPinConfirmInput('');
         setPinError('');
         setAdminDrawerOpen(false);
         onConsumeInvitePrefill?.();
         notify('Owner Admin Panel unlocked.', 'success');
       } else if (res.notConfigured) {
         setOwnerPinNeedsSetup(true);
-        if (trimmedPin.length < 4) {
-          setPinError('Pin Number must be at least 4 characters.');
-          return;
-        }
-        const setupRes = await ownerSetupPin(trimmedPin);
-        if (setupRes.ok) {
-          setOwnerPinNeedsSetup(false);
-          onUnlockAdmin(!isAdminView, 'owner');
-          setPinModalOpen(false);
-          setPinInput('');
-          setPinError('');
-          setAdminDrawerOpen(false);
-          onConsumeInvitePrefill?.();
-          notify('Owner Admin Panel unlocked.', 'success');
-        } else {
-          setPinError(setupRes.error || 'Could not save Owner PIN.');
-        }
+        setPinConfirmInput('');
+        setPinError('No Owner PIN is set yet. Please confirm a new 4+ character PIN to create it.');
       } else {
         setPinError(res.error || 'Incorrect Pin Number.');
       }
@@ -1451,7 +1457,6 @@ export function Layout({
   const effectiveSidebarCollapsed = sidebarCollapsed;
 
   const appBaseUrl = import.meta.env.BASE_URL || '/';
-  const adminNewTabHref = `${appBaseUrl}?tab=admin`;
   const storefrontNewTabHref = appBaseUrl;
 
   const customerFirstName = customerProfile
@@ -1887,29 +1892,8 @@ export function Layout({
               </button>
             )}
 
-            {/* Dedicated Admin Panel Trigger (Opens new tab on Storefront; toggles menu inside Admin) */}
-            {!isAdminView ? (
-              <a
-                href={adminNewTabHref}
-                target="_blank"
-                rel="noopener noreferrer"
-                className={`inline-flex items-center gap-1.5 px-2.5 py-2 rounded-[4px] text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                  adminUnlocked
-                    ? 'bg-white/15 text-white hover:bg-white/25'
-                    : 'border border-slate-700 text-slate-300 hover:bg-white/10 hover:text-white'
-                }`}
-                aria-label="Open Admin Panel in new tab"
-                title="Open Admin Panel in New Tab (Keep Home Page open here)"
-              >
-                {adminUnlocked ? (
-                  <ShieldCheck className="w-4 h-4 shrink-0 text-emerald-400" />
-                ) : (
-                  <Lock className="w-3.5 h-3.5 shrink-0" />
-                )}
-                <span className="hidden md:inline">Admin Panel</span>
-                <ExternalLink className="w-3 h-3 opacity-75 hidden md:inline" />
-              </a>
-            ) : (
+            {/* Mobile Admin Menu Toggle (shown strictly inside Admin Workspace) */}
+            {isAdminView && (
               <button
                 type="button"
                 onClick={handleOpenAdminAccess}
@@ -2735,6 +2719,8 @@ export function Layout({
                   <h4 className="text-base font-bold tracking-tight truncate">
                     {invitePrefill && loginMode === 'staff'
                       ? 'Account Sign In'
+                      : ownerPinNeedsSetup
+                      ? 'Set Up Owner PIN'
                       : 'Owner PIN'}
                   </h4>
                   <p className="text-[11px] text-slate-300 truncate mt-0.5">
@@ -2742,6 +2728,8 @@ export function Layout({
                     <span className="mx-1.5 text-slate-500" aria-hidden="true">·</span>
                     {invitePrefill && loginMode === 'staff'
                       ? 'Assigned Access'
+                      : ownerPinNeedsSetup
+                      ? 'First-Time Admin Setup'
                       : 'Admin Panel'}
                   </p>
                 </div>
@@ -2876,17 +2864,28 @@ export function Layout({
                 </div>
               </form>
             ) : (
-              <form onSubmit={handleVerifyPin} className="p-6 space-y-5">
+              <form onSubmit={handleVerifyPin} className="p-6 space-y-4">
                 <p className="text-xs text-slate-600 leading-relaxed">
-                  Enter your Owner PIN to access dashboard, orders, products, Users &amp; Roles, and shop settings.
+                  {ownerPinNeedsSetup
+                    ? 'No Owner PIN is configured yet. Create a 4–64 character PIN to protect your Admin Panel, orders, products, and shop settings.'
+                    : 'Enter your Owner PIN to access dashboard, orders, products, Users & Roles, and shop settings.'}
                 </p>
+
+                {ownerPinBackendOffline && (
+                  <div className="flex items-start gap-2 rounded-xl bg-amber-50 border border-amber-200 px-3.5 py-2.5 text-xs text-amber-900">
+                    <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-600" />
+                    <span>
+                      Backend server API is not reachable on this host. Owner PIN login works on the live full-stack server URL.
+                    </span>
+                  </div>
+                )}
 
                 <div>
                   <label
                     htmlFor="owner-pin-number-input"
-                    className="block text-xs font-semibold text-slate-800 mb-2"
+                    className="block text-xs font-semibold text-slate-800 mb-1.5"
                   >
-                    Pin Number
+                    {ownerPinNeedsSetup ? 'New Owner PIN (4+ characters)' : 'Pin Number'}
                   </label>
                   <div className="relative">
                     <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -2895,14 +2894,17 @@ export function Layout({
                       type={showPin ? 'text' : 'password'}
                       autoFocus
                       required
-                      enterKeyHint="go"
+                      minLength={ownerPinNeedsSetup ? 4 : undefined}
+                      maxLength={64}
+                      enterKeyHint={ownerPinNeedsSetup ? 'next' : 'go'}
+                      autoComplete={ownerPinNeedsSetup ? 'new-password' : 'current-password'}
                       value={pinInput}
                       onChange={(e) => {
                         setPinInput(e.target.value);
                         if (pinError) setPinError('');
                       }}
-                      placeholder="Enter Pin Number"
-                      className="w-full min-h-[48px] pl-10 pr-12 py-3 text-base font-mono-num tracking-[0.18em] placeholder:tracking-normal placeholder:font-sans text-slate-900 bg-slate-50 focus:bg-white border border-slate-300 rounded-xl focus:outline-none focus:border-[#3749BB] focus:ring-2 focus:ring-[#3749BB]/20 transition-colors"
+                      placeholder={ownerPinNeedsSetup ? 'Create a secure PIN' : 'Enter Pin Number'}
+                      className="w-full min-h-[46px] pl-10 pr-12 py-2.5 text-base font-mono-num tracking-[0.16em] placeholder:tracking-normal placeholder:font-sans text-slate-900 bg-slate-50 focus:bg-white border border-slate-300 rounded-xl focus:outline-none focus:border-[#3749BB] focus:ring-2 focus:ring-[#3749BB]/20 transition-colors"
                     />
                     <button
                       type="button"
@@ -2919,6 +2921,36 @@ export function Layout({
                   </div>
                 </div>
 
+                {ownerPinNeedsSetup && (
+                  <div>
+                    <label
+                      htmlFor="owner-pin-confirm-input"
+                      className="block text-xs font-semibold text-slate-800 mb-1.5"
+                    >
+                      Confirm Owner PIN
+                    </label>
+                    <div className="relative">
+                      <ShieldCheck className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <input
+                        id="owner-pin-confirm-input"
+                        type={showPin ? 'text' : 'password'}
+                        required
+                        minLength={4}
+                        maxLength={64}
+                        enterKeyHint="go"
+                        autoComplete="new-password"
+                        value={pinConfirmInput}
+                        onChange={(e) => {
+                          setPinConfirmInput(e.target.value);
+                          if (pinError) setPinError('');
+                        }}
+                        placeholder="Re-enter your new PIN"
+                        className="w-full min-h-[46px] pl-10 pr-4 py-2.5 text-base font-mono-num tracking-[0.16em] placeholder:tracking-normal placeholder:font-sans text-slate-900 bg-slate-50 focus:bg-white border border-slate-300 rounded-xl focus:outline-none focus:border-[#3749BB] focus:ring-2 focus:ring-[#3749BB]/20 transition-colors"
+                      />
+                    </div>
+                  </div>
+                )}
+
                 {pinError && (
                   <div className="flex items-start gap-2 rounded-xl bg-red-50 border border-red-200 px-3.5 py-2.5 text-xs text-red-700 font-medium">
                     <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
@@ -2931,6 +2963,7 @@ export function Layout({
                     type="button"
                     onClick={() => {
                       setPinModalOpen(false);
+                      setPinConfirmInput('');
                       onConsumeInvitePrefill?.();
                     }}
                     className="min-h-[44px] px-4 py-2.5 text-sm font-semibold text-slate-700 border border-slate-200 hover:bg-slate-50 rounded-xl transition-colors cursor-pointer"
@@ -2939,10 +2972,16 @@ export function Layout({
                   </button>
                   <button
                     type="submit"
-                    disabled={ownerPinSubmitting}
+                    disabled={ownerPinSubmitting || ownerPinBackendOffline}
                     className="min-h-[44px] px-4 py-2.5 text-sm font-semibold text-white bg-[#3749BB] hover:bg-[#2a3998] disabled:opacity-60 rounded-xl shadow-sm transition-colors cursor-pointer"
                   >
-                    {ownerPinSubmitting ? 'Unlocking...' : 'Unlock'}
+                    {ownerPinSubmitting
+                      ? ownerPinNeedsSetup
+                        ? 'Saving...'
+                        : 'Unlocking...'
+                      : ownerPinNeedsSetup
+                      ? 'Save & Unlock'
+                      : 'Unlock'}
                   </button>
                 </div>
               </form>
@@ -2953,12 +2992,12 @@ export function Layout({
 
       {/* Main Workspace: Persistent Admin Sidebar + Workspace Header + Viewport (Admin) OR Storefront Viewport */}
       {isAdminView && adminUnlocked ? (
-        <div className="admin-workspace flex-1 w-full max-w-[1520px] mx-auto flex items-stretch min-h-0">
+        <div className="admin-workspace flex-1 w-full max-w-[1600px] mx-auto flex items-stretch min-h-0">
           {/* Desktop Persistent Accordion Side Menu */}
           <aside
             aria-label="Admin panel navigation"
-            className={`no-print hidden lg:flex flex-col shrink-0 bg-white/95 backdrop-blur-sm border-r border-slate-200/90 transition-[width] duration-200 ${
-              effectiveSidebarCollapsed ? 'w-[70px]' : 'w-[268px]'
+            className={`no-print hidden lg:flex flex-col shrink-0 bg-white border-r border-slate-200 transition-[width] duration-200 ${
+              effectiveSidebarCollapsed ? 'w-[72px]' : 'w-[264px]'
             }`}
           >
             {/* Sidebar Header + Collapse Toggle */}
@@ -3104,7 +3143,7 @@ export function Layout({
                       return (
                         <div
                           key={group.id}
-                          className="rounded-xl border border-slate-200/60 overflow-hidden bg-slate-50/40"
+                          className="pb-1.5 border-b border-slate-100 last:border-b-0"
                         >
                           <button
                             type="button"
@@ -3115,10 +3154,10 @@ export function Layout({
                                 prev === group.id ? null : group.id
                               );
                             }}
-                            className={`w-full min-h-[44px] px-2.5 py-2 flex items-center justify-between gap-2 text-left transition-colors cursor-pointer ${
+                            className={`w-full min-h-[40px] px-2.5 py-2 rounded-lg flex items-center justify-between gap-2 text-left transition-colors cursor-pointer ${
                               isOpen
                                 ? theme.openHeaderClass
-                                : 'bg-white hover:bg-slate-50 text-slate-800'
+                                : 'text-slate-700 hover:bg-slate-50'
                             }`}
                           >
                             <span className="flex items-center gap-2 min-w-0">

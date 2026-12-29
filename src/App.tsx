@@ -252,7 +252,7 @@ function extractAdminTabFromLocation(): {
     return { isAdminUrl: true, requestedTab: tabParam as NavTab };
   }
   const cleanPath = stripAppBase(window.location.pathname).toLowerCase() || '/';
-  if (cleanPath === '/admin') {
+  if (cleanPath === '/adminpanel' || cleanPath === '/admin') {
     return { isAdminUrl: true, requestedTab: null };
   }
   const pathAliases: Record<string, NavTab> = {
@@ -290,14 +290,16 @@ function extractAdminTabFromLocation(): {
     '/account-manage': 'staff-accounts',
     '/staff': 'staff-accounts',
   };
-  const stripped = cleanPath.startsWith('/admin/')
+  const stripped = cleanPath.startsWith('/adminpanel/')
+    ? cleanPath.slice('/adminpanel'.length)
+    : cleanPath.startsWith('/admin/')
     ? cleanPath.slice('/admin'.length)
     : cleanPath;
   const matched = pathAliases[stripped];
   if (matched) {
     return { isAdminUrl: true, requestedTab: matched };
   }
-  if (cleanPath.startsWith('/admin/')) {
+  if (cleanPath.startsWith('/adminpanel/') || cleanPath.startsWith('/admin/')) {
     return { isAdminUrl: true, requestedTab: null };
   }
   return { isAdminUrl: false, requestedTab: null };
@@ -919,7 +921,9 @@ function StoreAppShell() {
       upsertMetaTag(
         'name',
         'robots',
-        siteSeo.robotsIndex ? 'index, follow' : 'noindex, nofollow'
+        !isAdminView && !isAdminEntryUrl && siteSeo.robotsIndex
+          ? 'index, follow'
+          : 'noindex, nofollow'
       );
       upsertMetaTag('property', 'og:title', ogTitle);
       upsertMetaTag('property', 'og:description', ogDescription);
@@ -1124,34 +1128,6 @@ function StoreAppShell() {
     }
   };
 
-  const handleOpenAdminRequest = () => {
-    if (adminUnlocked) {
-      const defaultTab: NavTab = adminRole === 'staff' ? defaultStaffTab : 'dashboard';
-      const resolvedTab =
-        ADMIN_ONLY_TABS.includes(activeTab) && canAccessAdminTab(activeTab, adminRole)
-          ? activeTab
-          : defaultTab;
-      if (ADMIN_ONLY_TABS.includes(resolvedTab)) {
-        try {
-          sessionStorage.setItem(ADMIN_ACTIVE_TAB_KEY, resolvedTab);
-        } catch {
-          // ignore storage errors
-        }
-      }
-      setActiveTab(resolvedTab);
-      if (typeof window !== 'undefined') {
-        window.history.replaceState(
-          {},
-          '',
-          appRouteUrl(resolvedTab === 'storefront' ? '/' : `/?tab=${resolvedTab}`)
-        );
-      }
-      window.scrollTo({ top: 0, behavior: 'smooth' });
-      return;
-    }
-    setAdminModalTrigger((n) => n + 1);
-  };
-
   const handleTabChange = (tab: NavTab) => {
     if (tab === 'pos' && !adminUnlocked) {
       setCustomerCartOpen(true);
@@ -1335,10 +1311,10 @@ function StoreAppShell() {
         onOpenProduct={handleOpenProduct}
       >
         {effectiveTab === 'storefront' && isAdminEntryUrl && !adminUnlocked ? (
-          <div className="min-h-[64vh] flex items-center justify-center px-4 py-10">
-            <div className="w-full max-w-md bg-white border border-slate-200 rounded-2xl shadow-lg overflow-hidden">
-              <div className="px-6 py-6 bg-[#081621] text-white border-b border-white/10 text-center space-y-3">
-                <div className="w-12 h-12 rounded-xl bg-[#EF4A23]/15 border border-[#EF4A23]/30 text-[#EF4A23] flex items-center justify-center mx-auto">
+          <div className="min-h-[68vh] flex items-center justify-center px-4 py-12">
+            <div className="w-full max-w-md bg-white border border-slate-200 rounded-2xl shadow-sm overflow-hidden">
+              <div className="px-7 py-7 bg-[#081621] text-white text-center space-y-3">
+                <div className="w-12 h-12 rounded-xl bg-white/10 border border-white/15 text-[#EF4A23] flex items-center justify-center mx-auto">
                   <ShieldCheck className="w-6 h-6" />
                 </div>
                 <div className="space-y-1">
@@ -1353,22 +1329,22 @@ function StoreAppShell() {
                 </div>
               </div>
 
-              <div className="p-6 space-y-5 text-center">
+              <div className="p-7 space-y-5 text-center">
                 <p className="text-sm text-slate-600 leading-relaxed">
-                  Enter your Owner PIN to open dashboard, orders, products, Users &amp; Roles, and shop settings.
+                  Enter your Owner PIN (or create one on first login) to open the dashboard, orders, products, Users &amp; Roles, and shop settings.
                 </p>
                 <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-center gap-3">
                   <button
                     type="button"
                     onClick={() => setAdminModalTrigger((n) => n + 1)}
-                    className="flex-1 min-h-[46px] inline-flex items-center justify-center gap-2 px-5 py-2.5 bg-[#3749BB] hover:bg-[#2a3998] text-white text-sm font-semibold rounded-xl shadow-sm transition-colors cursor-pointer"
+                    className="flex-1 min-h-[46px] inline-flex items-center justify-center gap-2 px-5 py-2.5 bg-[#3749BB] hover:bg-[#2a3998] text-white text-sm font-semibold rounded-xl transition-colors whitespace-nowrap cursor-pointer"
                   >
-                    <Lock className="w-4 h-4" />
+                    <Lock className="w-4 h-4 shrink-0" />
                     <span>Enter Owner PIN</span>
                   </button>
                   <a
                     href={appRouteUrl('/')}
-                    className="min-h-[46px] inline-flex items-center justify-center gap-2 px-5 py-2.5 bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 text-sm font-semibold rounded-xl transition-colors"
+                    className="min-h-[46px] inline-flex items-center justify-center gap-2 px-5 py-2.5 bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 text-sm font-semibold rounded-xl transition-colors whitespace-nowrap"
                   >
                     <span>Back to Home</span>
                   </a>
@@ -1387,7 +1363,6 @@ function StoreAppShell() {
               onSearchChange={setSearchQuery}
               onNavigate={handleTabChange}
               onOpenProduct={handleOpenProduct}
-              onOpenAdminPanel={handleOpenAdminRequest}
               onOpenCategoryPage={handleOpenCategoryPage}
             />
           )
@@ -1449,7 +1424,7 @@ function StoreAppShell() {
           />
         )}
         {ADMIN_ONLY_TABS.includes(effectiveTab) && adminUnlocked && (
-          <div>
+          <div key={effectiveTab} className="admin-page-enter">
             <Suspense fallback={<AdminPageSkeleton />}>
               {!canAccessAdminTab(effectiveTab, adminRole) ? (
                 <div className="max-w-md mx-auto my-8 bg-white border border-red-200 rounded-xl p-6 text-center space-y-3 shadow-sm">

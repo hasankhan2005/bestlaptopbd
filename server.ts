@@ -4893,7 +4893,11 @@ export class ErrorOverlay {}
     // Server-side 301 Redirects configured in SEO & Marketing -> Redirects
     const snapForRedirect = getPublicStorefrontSnapshot();
     const redirectRules = snapForRedirect?.siteSeo?.redirects ?? [];
-    if (redirectRules.length > 0 && !req.path.startsWith('/admin')) {
+    if (
+      redirectRules.length > 0 &&
+      !req.path.startsWith('/admin') &&
+      !req.path.startsWith('/adminpanel')
+    ) {
       const normalizedReqPath = (req.path.replace(/\/+$/, '') || '/').toLowerCase();
       const matchedRule = redirectRules.find((rule) => {
         if (!rule || rule.active === false || !rule.fromPath || !rule.toPath) return false;
@@ -4929,6 +4933,7 @@ export class ErrorOverlay {}
       const serverSeo = snapForRedirect?.siteSeo;
       const isAdminPath =
         req.path.startsWith('/admin') ||
+        req.path.startsWith('/adminpanel') ||
         ['dashboard', 'account-ledger', 'pos', 'products', 'orders', 'payments', 'categories-brands', 'combos', 'customers', 'stock-requests', 'reviews', 'questions', 'purchases', 'expenses', 'daily-closing', 'coupons', 'reports', 'homepage-editor', 'seo', 'seo-marketing', 'settings', 'staff-accounts', 'users-roles', 'users'].some(
           (t) => req.path.replace(/\/+$/, '').toLowerCase() === `/${t}` || String(req.query.tab || '').toLowerCase() === t
         );

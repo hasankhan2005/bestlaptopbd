@@ -212,23 +212,60 @@
   animation: sparkline-draw 750ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
-/* Refined Admin Workspace Theme & Typography */
+/* Refined Admin Workspace Theme & Typography — Applies cleanly across all Admin option pages */
 .admin-workspace {
-  background-color: #f1f5f9;
+  background-color: #f8fafc;
   color: #0f172a;
   line-height: 1.55;
-  letter-spacing: -0.005em;
+  letter-spacing: -0.004em;
 }
 
 .admin-workspace h1,
 .admin-workspace h2,
 .admin-workspace h3 {
-  letter-spacing: -0.018em;
+  letter-spacing: -0.02em;
   line-height: 1.3;
+  color: #0f172a;
 }
 
 .admin-workspace p {
   line-height: 1.6;
+}
+
+.admin-workspace main > div > .space-y-5,
+.admin-workspace main > div > .space-y-6 {
+  max-width: 100%;
+}
+
+.admin-workspace main .bg-white.border.border-slate-200 {
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+}
+
+.admin-workspace main table {
+  border-collapse: separate;
+  border-spacing: 0;
+}
+
+.admin-workspace main thead th {
+  font-size: 12px;
+  font-weight: 600;
+  color: #475569;
+  background-color: #f8fafc;
+  border-bottom: 1px solid #e2e8f0;
+  letter-spacing: 0.01em;
+}
+
+.admin-workspace main tbody tr {
+  transition: background-color 140ms ease;
+}
+
+.admin-workspace main tbody tr:hover {
+  background-color: #f8fafc;
+}
+
+.admin-workspace main td,
+.admin-workspace main th {
+  font-variant-numeric: tabular-nums;
 }
 
 .admin-workspace input,
@@ -237,11 +274,34 @@
   transition: border-color 150ms ease, box-shadow 150ms ease, background-color 150ms ease;
 }
 
+.admin-workspace main input:focus,
+.admin-workspace main select:focus,
+.admin-workspace main textarea:focus {
+  border-color: #3749bb;
+  box-shadow: 0 0 0 3px rgba(55, 73, 187, 0.12);
+  outline: none;
+}
+
 .admin-workspace-card {
   background-color: #ffffff;
   border: 1px solid #e2e8f0;
   border-radius: 14px;
   box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+}
+
+@keyframes admin-page-enter {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.admin-page-enter {
+  animation: admin-page-enter 200ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -255,7 +315,8 @@
   .donut-segment-draw,
   .sparkline-draw,
   .bento-ring-fill,
-  .bento-bar-rise {
+  .bento-bar-rise,
+  .admin-page-enter {
     animation: none !important;
   }
 

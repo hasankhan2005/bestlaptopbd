@@ -198,7 +198,7 @@ export function QuestionsApprovalView() {
                       </div>
 
                       {item.answer && !isReplying && (
-                        <div className="pl-3 border-l-2 border-[#3749BB] bg-blue-50/70 rounded-r-lg p-2.5 space-y-1">
+                        <div className="border border-blue-200/80 bg-blue-50/60 rounded-lg p-3 space-y-1">
                           <div className="flex items-center justify-between gap-2 text-[11px]">
                             <span className="font-bold text-[#3749BB]">
                               Admin Reply
