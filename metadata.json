@@ -1,0 +1,6 @@
+{
+  "name": "Best Laptop BD",
+  "description": "Offline store management, inventory, POS billing, due ledger, and reporting application for Best Laptop BD.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

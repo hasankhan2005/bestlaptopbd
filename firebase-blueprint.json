@@ -1,0 +1,640 @@
+{
+  "entities": {
+    "Product": {
+      "title": "Product",
+      "description": "Catalog product item managed by admins with pricing, stock, specifications, and Firebase Storage image URLs.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "productCode": { "type": "string", "maxLength": 64 },
+        "name": { "type": "string", "maxLength": 240 },
+        "category": {
+          "type": "string",
+          "enum": [
+            "Laptops",
+            "Accessories",
+            "Desktop & Components",
+            "Computer Accessories",
+            "Laptop Accessories",
+            "Networking",
+            "Storage",
+            "Other"
+          ]
+        },
+        "subCategory": { "type": "string", "maxLength": 120 },
+        "brand": { "type": "string", "maxLength": 120 },
+        "model": { "type": "string", "maxLength": 120 },
+        "condition": { "type": "string", "enum": ["Brand New", "Open Box", "Used", "Refurbished"] },
+        "display": { "type": "string", "maxLength": 200 },
+        "displayResolution": { "type": "string", "maxLength": 120 },
+        "displaySize": { "type": "string", "maxLength": 120 },
+        "ram": { "type": "string", "maxLength": 160 },
+        "ssd": { "type": "string", "maxLength": 160 },
+        "hdd": { "type": "string", "maxLength": 160 },
+        "processor": { "type": "string", "maxLength": 200 },
+        "graphics": { "type": "string", "maxLength": 200 },
+        "keyboardTouchpad": { "type": "string", "maxLength": 200 },
+        "cameraAudio": { "type": "string", "maxLength": 200 },
+        "portsSlots": { "type": "string", "maxLength": 300 },
+        "networkConnectivity": { "type": "string", "maxLength": 200 },
+        "security": { "type": "string", "maxLength": 200 },
+        "operatingSystem": { "type": "string", "maxLength": 120 },
+        "batteryPower": { "type": "string", "maxLength": 200 },
+        "physicalSpecs": { "type": "string", "maxLength": 200 },
+        "buyingPrice": { "type": "number" },
+        "sellingPrice": { "type": "number" },
+        "discount": { "type": "number" },
+        "stock": { "type": "number" },
+        "serialTracked": { "type": "boolean" },
+        "isActive": { "type": "boolean" },
+        "warrantyPeriod": { "type": "string", "maxLength": 160 },
+        "serialNumber": { "type": "string", "maxLength": 120 },
+        "description": { "type": "string", "maxLength": 5000 },
+        "notes": { "type": "string", "maxLength": 2000 },
+        "imageUrl": { "type": "string", "maxLength": 2000 },
+        "galleryImages": { "type": "array" },
+        "videoUrl": { "type": "string", "maxLength": 2000 },
+        "seoTitle": { "type": "string", "maxLength": 200 },
+        "seoDescription": { "type": "string", "maxLength": 500 },
+        "seoKeywords": { "type": "string", "maxLength": 500 },
+        "seoSlug": { "type": "string", "maxLength": 200 },
+        "ogImageUrl": { "type": "string", "maxLength": 2000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "name",
+        "category",
+        "brand",
+        "buyingPrice",
+        "sellingPrice",
+        "stock",
+        "warrantyPeriod",
+        "serialNumber",
+        "description",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Order": {
+      "title": "Order",
+      "description": "Customer online order placed from the storefront or checkout. Customers can create Pending orders and read only their own orders matching customerUid; admins can read and update all orders.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "orderNumber": { "type": "string", "maxLength": 64 },
+        "customerUid": { "type": "string", "maxLength": 128 },
+        "customerAccountId": { "type": "string", "maxLength": 128 },
+        "customerName": { "type": "string", "maxLength": 160 },
+        "customerPhone": { "type": "string", "maxLength": 40 },
+        "customerEmail": { "type": "string", "maxLength": 200 },
+        "address": { "type": "string", "maxLength": 500 },
+        "paymentMethod": { "type": "string", "enum": ["Cash", "bKash", "Nagad", "Rocket", "Card", "Due"] },
+        "paymentStatus": { "type": "string", "enum": ["Pending", "Verified", "Rejected"] },
+        "paymentAmount": { "type": "number" },
+        "advanceAmount": { "type": "number" },
+        "remainingDue": { "type": "number" },
+        "isPaid": { "type": "boolean" },
+        "paymentVerifiedAt": { "type": "string", "format": "date-time" },
+        "paymentRejectedAt": { "type": "string", "format": "date-time" },
+        "paymentVerifiedBy": { "type": "string", "maxLength": 160 },
+        "transactionId": { "type": "string", "maxLength": 120 },
+        "senderPhone": { "type": "string", "maxLength": 40 },
+        "couponCode": { "type": "string", "maxLength": 64 },
+        "discount": { "type": "number" },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "items": { "type": "array" },
+        "subtotal": { "type": "number" },
+        "deliveryCharge": { "type": "number" },
+        "total": { "type": "number" },
+        "status": {
+          "type": "string",
+          "enum": ["Pending", "Processing", "Out for Delivery", "Delivered", "Cancelled"]
+        },
+        "date": { "type": "string", "format": "date-time" },
+        "processedAt": { "type": "string", "format": "date-time" },
+        "deliveredAt": { "type": "string", "format": "date-time" },
+        "phoneConfirmed": { "type": "boolean" },
+        "phoneConfirmedAt": { "type": "string", "format": "date-time" },
+        "courierName": { "type": "string", "maxLength": 120 },
+        "saleId": { "type": "string", "maxLength": 128 },
+        "invoiceNumber": { "type": "string", "maxLength": 64 },
+        "stockDeducted": { "type": "boolean" },
+        "createdBy": { "type": "object" },
+        "updatedBy": { "type": "object" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "orderNumber",
+        "customerName",
+        "customerPhone",
+        "items",
+        "total",
+        "status",
+        "date",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Coupon": {
+      "title": "Coupon",
+      "description": "Promotional discount coupon or gift voucher managed by admins and validated by code at checkout.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64 },
+        "code": { "type": "string", "maxLength": 64 },
+        "discountType": { "type": "string", "enum": ["fixed", "percent"] },
+        "discountValue": { "type": "number" },
+        "minOrderAmount": { "type": "number" },
+        "maxDiscount": { "type": "number" },
+        "expiresAt": { "type": "string", "maxLength": 64 },
+        "active": { "type": "boolean" },
+        "description": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "code",
+        "discountType",
+        "discountValue",
+        "active",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "StoreConfig": {
+      "title": "StoreConfig",
+      "description": "Public storefront configuration documents: homePage banners/layout, siteSeo, and publicShop profile.",
+      "type": "object",
+      "properties": {
+        "docType": { "type": "string", "enum": ["homePage", "siteSeo", "publicShop"] },
+        "payload": { "type": "object" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["docType", "payload", "updatedAt"]
+    },
+    "AdminConfig": {
+      "title": "AdminConfig",
+      "description": "Private admin settings including allowedAdminEmails, lowStockLimit, and warrantyNote.",
+      "type": "object",
+      "properties": {
+        "allowedAdminEmails": { "type": "array" },
+        "lowStockLimit": { "type": "number" },
+        "warrantyNote": { "type": "string", "maxLength": 1500 },
+        "orderSoundEnabled": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["allowedAdminEmails", "lowStockLimit", "warrantyNote", "updatedAt"]
+    },
+    "AdminUser": {
+      "title": "AdminUser",
+      "description": "Verified admin directory keyed by Firebase Auth UID.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "email": { "type": "string", "maxLength": 200 },
+        "role": { "type": "string", "enum": ["admin"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "role", "createdAt", "updatedAt"]
+    },
+    "Sale": {
+      "title": "Sale",
+      "description": "Completed POS or delivered online order invoice stored for admin ledger.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "invoiceNumber": { "type": "string", "maxLength": 64 },
+        "date": { "type": "string", "maxLength": 64 },
+        "customerId": { "type": "string", "maxLength": 128 },
+        "customerName": { "type": "string", "maxLength": 160 },
+        "customerPhone": { "type": "string", "maxLength": 40 },
+        "items": { "type": "array" },
+        "subtotal": { "type": "number" },
+        "discount": { "type": "number" },
+        "deliveryCharge": { "type": "number" },
+        "total": { "type": "number" },
+        "paidAmount": { "type": "number" },
+        "dueAmount": { "type": "number" },
+        "profit": { "type": "number" },
+        "paymentType": { "type": "string", "enum": ["Cash", "bKash", "Nagad", "Rocket", "Card", "Due"] },
+        "transactionId": { "type": "string", "maxLength": 120 },
+        "senderPhone": { "type": "string", "maxLength": 40 },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "createdBy": { "type": "object" },
+        "updatedBy": { "type": "object" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "invoiceNumber",
+        "date",
+        "customerName",
+        "customerPhone",
+        "items",
+        "subtotal",
+        "discount",
+        "total",
+        "paidAmount",
+        "dueAmount",
+        "profit",
+        "paymentType",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Customer": {
+      "title": "Customer",
+      "description": "Customer account and due-ledger record accessible only to admins.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 160 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "address": { "type": "string", "maxLength": 500 },
+        "totalPurchases": { "type": "number" },
+        "totalDue": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "phone", "totalPurchases", "totalDue", "createdAt", "updatedAt"]
+    },
+    "DuePayment": {
+      "title": "DuePayment",
+      "description": "Due balance settlement entry recorded by admin.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "customerId": { "type": "string", "maxLength": 128 },
+        "amount": { "type": "number" },
+        "paymentMethod": { "type": "string", "enum": ["Cash", "bKash", "Nagad", "Rocket", "Card"] },
+        "date": { "type": "string", "maxLength": 64 },
+        "note": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "customerId", "amount", "paymentMethod", "date", "createdAt", "updatedAt"]
+    },
+    "Purchase": {
+      "title": "Purchase",
+      "description": "Stock-in supplier purchase record created by admin with single or multi-product items and payment tracking.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "supplierId": { "type": "string", "maxLength": 128 },
+        "productId": { "type": "string", "maxLength": 128 },
+        "productName": { "type": "string", "maxLength": 240 },
+        "supplierName": { "type": "string", "maxLength": 160 },
+        "supplierPhone": { "type": "string", "maxLength": 40 },
+        "quantity": { "type": "number" },
+        "unitCost": { "type": "number" },
+        "items": { "type": "array" },
+        "totalCost": { "type": "number" },
+        "paidAmount": { "type": "number" },
+        "dueAmount": { "type": "number" },
+        "paymentMethod": { "type": "string", "enum": ["Cash", "bKash", "Nagad", "Rocket", "Card", "Due"] },
+        "date": { "type": "string", "maxLength": 64 },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "productId",
+        "productName",
+        "supplierName",
+        "quantity",
+        "unitCost",
+        "totalCost",
+        "date",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Supplier": {
+      "title": "Supplier",
+      "description": "Supplier account & payable-due ledger accessible only to admins.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 160 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "address": { "type": "string", "maxLength": 500 },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "totalPurchased": { "type": "number" },
+        "totalPaid": { "type": "number" },
+        "totalDue": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "phone", "totalPurchased", "totalPaid", "totalDue", "createdAt", "updatedAt"]
+    },
+    "SupplierPayment": {
+      "title": "SupplierPayment",
+      "description": "Supplier due settlement payment entry recorded by admin.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "supplierId": { "type": "string", "maxLength": 128 },
+        "supplierName": { "type": "string", "maxLength": 160 },
+        "purchaseId": { "type": "string", "maxLength": 128 },
+        "amount": { "type": "number" },
+        "paymentMethod": { "type": "string", "enum": ["Cash", "bKash", "Nagad", "Rocket", "Card"] },
+        "date": { "type": "string", "maxLength": 64 },
+        "note": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "supplierId", "supplierName", "amount", "paymentMethod", "date", "createdAt", "updatedAt"]
+    },
+    "Brand": {
+      "title": "Brand",
+      "description": "Catalog brand managed by admins.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 120 },
+        "origin": { "type": "string", "maxLength": 120 },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "active", "createdAt", "updatedAt"]
+    },
+    "Review": {
+      "title": "Review",
+      "description": "Customer product review moderated by admins before public display.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "productId": { "type": "string", "maxLength": 128 },
+        "productName": { "type": "string", "maxLength": 240 },
+        "author": { "type": "string", "maxLength": 120 },
+        "rating": { "type": "number" },
+        "comment": { "type": "string", "maxLength": 2000 },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "date": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "productId",
+        "productName",
+        "author",
+        "rating",
+        "comment",
+        "status",
+        "date",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Question": {
+      "title": "Question",
+      "description": "Customer product question moderated and answered by admins before public display.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "productId": { "type": "string", "maxLength": 128 },
+        "productName": { "type": "string", "maxLength": 240 },
+        "author": { "type": "string", "maxLength": 120 },
+        "question": { "type": "string", "maxLength": 1000 },
+        "answer": { "type": "string", "maxLength": 2000 },
+        "answeredAt": { "type": "string", "maxLength": 64 },
+        "status": { "type": "string", "enum": ["pending", "approved", "hidden"] },
+        "date": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "productId",
+        "productName",
+        "author",
+        "question",
+        "status",
+        "date",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CustomerProfile": {
+      "title": "CustomerProfile",
+      "description": "Private customer profile keyed by Firebase Auth UID. Strictly isolated so each customer can only read and update their own document.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 160 },
+        "username": { "type": "string", "maxLength": 20, "pattern": "^[a-z0-9_]{3,20}$" },
+        "phone": { "type": "string", "maxLength": 40 },
+        "email": { "type": "string", "maxLength": 200 },
+        "address": { "type": "string", "maxLength": 500 },
+        "role": { "type": "string", "enum": ["customer"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "name", "phone", "email", "role", "createdAt", "updatedAt"]
+    },
+    "UsernameReservation": {
+      "title": "UsernameReservation",
+      "description": "PII-free username reservation record mapping lowercase handle to owner Firebase Auth UID without exposing email, phone, or address.",
+      "type": "object",
+      "properties": {
+        "username": { "type": "string", "maxLength": 20, "pattern": "^[a-z0-9_]{3,20}$" },
+        "uid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["username", "uid", "createdAt", "updatedAt"]
+    },
+    "ComboOffer": {
+      "title": "ComboOffer",
+      "description": "Bundled laptop + accessories combo deal with a single discounted price managed by admins.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "maxLength": 240 },
+        "laptopProductId": { "type": "string", "maxLength": 128 },
+        "accessoryItems": { "type": "array" },
+        "comboPrice": { "type": "number" },
+        "badge": { "type": "string", "maxLength": 80 },
+        "description": { "type": "string", "maxLength": 500 },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "title", "laptopProductId", "accessoryItems", "comboPrice", "active", "createdAt", "updatedAt"]
+    },
+    "StockRequest": {
+      "title": "StockRequest",
+      "description": "Back-in-stock customer notification request submitted on out-of-stock products with validated Bangladeshi phone number.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "productId": { "type": "string", "maxLength": 128 },
+        "productName": { "type": "string", "maxLength": 240 },
+        "customerName": { "type": "string", "maxLength": 160 },
+        "customerPhone": { "type": "string", "minLength": 11, "maxLength": 11, "pattern": "^01[3-9][0-9]{8}$" },
+        "status": { "type": "string", "enum": ["Pending", "Notified"] },
+        "date": { "type": "string", "maxLength": 64 },
+        "notifiedAt": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "productId", "productName", "customerName", "customerPhone", "status", "date", "createdAt", "updatedAt"]
+    },
+    "SerialUnit": {
+      "title": "SerialUnit",
+      "description": "Individual per-unit serial number tracking record for laptops and serial-tracked inventory, linking supplier purchase and customer invoice traceability (admin-only).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "serialNumber": { "type": "string", "maxLength": 120 },
+        "productId": { "type": "string", "maxLength": 128 },
+        "productName": { "type": "string", "maxLength": 240 },
+        "status": {
+          "type": "string",
+          "enum": ["In Stock", "Sold", "Returned", "Under Warranty"]
+        },
+        "supplierId": { "type": "string", "maxLength": 128 },
+        "supplierName": { "type": "string", "maxLength": 160 },
+        "purchaseId": { "type": "string", "maxLength": 128 },
+        "purchaseDate": { "type": "string", "maxLength": 64 },
+        "purchasePrice": { "type": "number" },
+        "saleId": { "type": "string", "maxLength": 128 },
+        "invoiceNumber": { "type": "string", "maxLength": 64 },
+        "soldDate": { "type": "string", "maxLength": 64 },
+        "customerId": { "type": "string", "maxLength": 128 },
+        "customerName": { "type": "string", "maxLength": 160 },
+        "customerPhone": { "type": "string", "maxLength": 40 },
+        "warrantyNote": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "serialNumber", "productId", "productName", "status", "purchasePrice", "createdAt", "updatedAt"]
+    },
+    "Expense": {
+      "title": "Expense",
+      "description": "Shop operating expenses (Shop Rent, Salary, Electricity, Other) tracked by Owner and subtracted from profit in reports (admin-only).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "date": { "type": "string", "maxLength": 64 },
+        "category": { "type": "string", "enum": ["Shop Rent", "Salary", "Electricity", "Other"] },
+        "amount": { "type": "number" },
+        "paymentMethod": { "type": "string", "enum": ["Cash", "bKash", "Nagad", "Rocket", "Card"] },
+        "note": { "type": "string", "maxLength": 500 },
+        "createdBy": { "type": "object" },
+        "updatedBy": { "type": "object" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "date", "category", "amount", "paymentMethod", "createdAt", "updatedAt"]
+    },
+    "ConnectionTest": {
+      "title": "ConnectionTest",
+      "description": "Health check document for Firestore SDK startup verification.",
+      "type": "object",
+      "properties": {
+        "ok": { "type": "boolean" }
+      }
+    }
+  },
+  "firestore": {
+    "/products/{productId}": {
+      "schema": { "$ref": "#/entities/Product" },
+      "description": "Storefront product catalog (public read, verified admin write)."
+    },
+    "/combos/{comboId}": {
+      "schema": { "$ref": "#/entities/ComboOffer" },
+      "description": "Laptop + accessories combo offers (public read, verified admin write)."
+    },
+    "/brands/{brandId}": {
+      "schema": { "$ref": "#/entities/Brand" },
+      "description": "Catalog brands (public read, verified admin write)."
+    },
+    "/reviews/{reviewId}": {
+      "schema": { "$ref": "#/entities/Review" },
+      "description": "Customer product reviews (public create pending + approved read, verified admin moderation)."
+    },
+    "/questions/{questionId}": {
+      "schema": { "$ref": "#/entities/Question" },
+      "description": "Customer product Q&A (public create pending without links + approved read, verified admin reply/approve/hide/delete)."
+    },
+    "/orders/{orderId}": {
+      "schema": { "$ref": "#/entities/Order" },
+      "description": "Customer online orders (Pending create, strict UID-scoped read for owning customer, verified admin full access)."
+    },
+    "/customerProfiles/{userId}": {
+      "schema": { "$ref": "#/entities/CustomerProfile" },
+      "description": "Private customer profiles (owner-only read/write by UID, verified admin read)."
+    },
+    "/usernames/{username}": {
+      "schema": { "$ref": "#/entities/UsernameReservation" },
+      "description": "PII-free username reservation index (exact get allowed, list denied, owner-only write/delete)."
+    },
+    "/coupons/{couponId}": {
+      "schema": { "$ref": "#/entities/Coupon" },
+      "description": "Discount coupons and gift vouchers (exact-code get, verified admin list/write)."
+    },
+    "/storeConfig/{docId}": {
+      "schema": { "$ref": "#/entities/StoreConfig" },
+      "description": "Public homepage banners, SEO config, and public shop details."
+    },
+    "/adminConfig/{docId}": {
+      "schema": { "$ref": "#/entities/AdminConfig" },
+      "description": "Private admin configuration and allowed admin email list."
+    },
+    "/admins/{adminId}": {
+      "schema": { "$ref": "#/entities/AdminUser" },
+      "description": "Admin role directory keyed by Firebase Auth UID."
+    },
+    "/sales/{saleId}": {
+      "schema": { "$ref": "#/entities/Sale" },
+      "description": "POS and delivered sales invoices (admin-only)."
+    },
+    "/customers/{customerId}": {
+      "schema": { "$ref": "#/entities/Customer" },
+      "description": "Customer ledger & due balances (admin-only PII)."
+    },
+    "/duePayments/{paymentId}": {
+      "schema": { "$ref": "#/entities/DuePayment" },
+      "description": "Due balance payment records (admin-only)."
+    },
+    "/purchases/{purchaseId}": {
+      "schema": { "$ref": "#/entities/Purchase" },
+      "description": "Stock-in supplier purchase history (admin-only)."
+    },
+    "/suppliers/{supplierId}": {
+      "schema": { "$ref": "#/entities/Supplier" },
+      "description": "Supplier ledger, contacts & payable due balances (admin-only PII)."
+    },
+    "/supplierPayments/{paymentId}": {
+      "schema": { "$ref": "#/entities/SupplierPayment" },
+      "description": "Supplier due payment records (admin-only)."
+    },
+    "/stockRequests/{requestId}": {
+      "schema": { "$ref": "#/entities/StockRequest" },
+      "description": "Customer back-in-stock notification requests (public create with Pending status and valid BD phone; admin-only read/update/delete due to customer PII)."
+    },
+    "/serialUnits/{unitId}": {
+      "schema": { "$ref": "#/entities/SerialUnit" },
+      "description": "Per-unit laptop serial tracking with purchase, supplier, sale, customer, and warranty lifecycle status (strictly admin-only)."
+    },
+    "/expenses/{expenseId}": {
+      "schema": { "$ref": "#/entities/Expense" },
+      "description": "Shop operating expenses (Shop Rent, Salary, Electricity, Other) subtracted from profit in reports (strictly admin-only)."
+    },
+    "/test/{docId}": {
+      "schema": { "$ref": "#/entities/ConnectionTest" },
+      "description": "Connection health check endpoint."
+    }
+  }
+}
