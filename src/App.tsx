@@ -751,7 +751,7 @@ function StoreAppShell() {
     const rules = state.siteSeo?.redirects ?? [];
     if (rules.length === 0) return;
 
-    const currentPath = (window.location.pathname.replace(/\/+$/, '') || '/').toLowerCase();
+    const currentPath = stripAppBase(window.location.pathname).toLowerCase();
     const matched = rules.find((r) => {
       if (!r || !r.active || !r.fromPath || !r.toPath) return false;
       const fromNorm = (r.fromPath.trim().replace(/\/+$/, '') || '/').toLowerCase();
@@ -761,9 +761,11 @@ function StoreAppShell() {
 
     if (matched) {
       const dest = matched.toPath.trim();
-      const target = dest.startsWith('/') || /^https?:\/\//i.test(dest) ? dest : `/${dest}`;
+      const target = /^https?:\/\//i.test(dest)
+        ? dest
+        : appRouteUrl(dest.startsWith('/') ? dest : `/${dest}`);
       const currentFull = `${window.location.pathname}${window.location.search}`;
-      if (target !== currentFull && target.toLowerCase() !== currentPath) {
+      if (target !== currentFull && stripAppBase(target).toLowerCase() !== currentPath) {
         window.location.replace(target);
       }
     }
@@ -1065,7 +1067,7 @@ function StoreAppShell() {
         window.history.replaceState(
           {},
           '',
-          nextTab === 'storefront' ? '/' : `/?tab=${nextTab}`
+          appRouteUrl(nextTab === 'storefront' ? '/' : `/?tab=${nextTab}`)
         );
       }
       return;
@@ -1085,7 +1087,7 @@ function StoreAppShell() {
     }
     setActiveTab(nextTab);
     if (typeof window !== 'undefined') {
-      window.history.replaceState({}, '', `/?tab=${nextTab}`);
+      window.history.replaceState({}, '', appRouteUrl(`/?tab=${nextTab}`));
     }
   };
 
@@ -1178,7 +1180,7 @@ function StoreAppShell() {
         window.history.replaceState(
           {},
           '',
-          fallbackTab === 'storefront' ? '/' : `/?tab=${fallbackTab}`
+          appRouteUrl(fallbackTab === 'storefront' ? '/' : `/?tab=${fallbackTab}`)
         );
       }
       return;
@@ -1213,7 +1215,7 @@ function StoreAppShell() {
     setActiveTab('product-detail');
     if (typeof window !== 'undefined' && product) {
       const nextUrl = buildProductShareUrl(window.location.origin, product, state.products);
-      const nextPathAndSearch = nextUrl.replace(window.location.origin, '');
+      const nextPathAndSearch = appRouteUrl(nextUrl.replace(window.location.origin, ''));
       if (window.location.pathname + window.location.search !== nextPathAndSearch) {
         window.history.pushState({ productId }, '', nextPathAndSearch);
       }
@@ -1365,7 +1367,7 @@ function StoreAppShell() {
                     <span>Enter Owner PIN</span>
                   </button>
                   <a
-                    href={typeof window !== 'undefined' ? window.location.pathname : '/'}
+                    href={appRouteUrl('/')}
                     className="min-h-[46px] inline-flex items-center justify-center gap-2 px-5 py-2.5 bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 text-sm font-semibold rounded-xl transition-colors"
                   >
                     <span>Back to Home</span>

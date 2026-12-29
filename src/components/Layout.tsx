@@ -1450,12 +1450,9 @@ export function Layout({
 
   const effectiveSidebarCollapsed = sidebarCollapsed;
 
-  const adminNewTabHref =
-    typeof window !== 'undefined'
-      ? `${window.location.pathname}?tab=admin`
-      : '/?tab=admin';
-
-  const storefrontNewTabHref = '/';
+  const appBaseUrl = import.meta.env.BASE_URL || '/';
+  const adminNewTabHref = `${appBaseUrl}?tab=admin`;
+  const storefrontNewTabHref = appBaseUrl;
 
   const customerFirstName = customerProfile
     ? customerProfile.username

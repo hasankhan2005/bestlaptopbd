@@ -372,8 +372,9 @@ export function StaffAccountsView() {
   };
 
   const buildAccountInviteUrl = (inviteCode: string): string => {
-    if (typeof window === 'undefined') return `/?account=${inviteCode}`;
-    return `${window.location.origin}/?account=${encodeURIComponent(inviteCode)}`;
+    const base = (import.meta.env.BASE_URL || '/').replace(/\/+$/, '');
+    if (typeof window === 'undefined') return `${base}/?account=${inviteCode}`;
+    return `${window.location.origin}${base}/?account=${encodeURIComponent(inviteCode)}`;
   };
 
   const handleCopyInviteLink = async (staff: StaffAccountPublic) => {
