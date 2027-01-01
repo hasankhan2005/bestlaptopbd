@@ -267,13 +267,7 @@ const adminApp = HAS_REAL_FIREBASE_PROJECT
 
 function isAllowedServerAdminEmail(email?: string): boolean {
   if (!email) return false;
-  const clean = email.trim().toLowerCase();
-  if (clean === PRIMARY_ADMIN_EMAIL) return true;
-  const extra = (process.env.ALLOWED_ADMIN_EMAILS || '')
-    .split(/[\s,;]+/)
-    .map((s) => s.trim().toLowerCase())
-    .filter(Boolean);
-  return extra.includes(clean);
+  return email.trim().toLowerCase() === PRIMARY_ADMIN_EMAIL;
 }
 
 async function verifyAdminRequest(
@@ -1284,7 +1278,17 @@ async function startServer() {
     res.json({ ok: true, configured: isServerOwnerPinConfigured() });
   });
 
-  app.post('/api/owner/setup-pin', jsonBody, (req, res) => {
+  app.post('/api/owner/setup-pin', jsonBody, async (req, res) => {
+    if (HAS_REAL_FIREBASE_PROJECT) {
+      const authCheck = await verifyAdminRequest(req);
+      if (!authCheck.ok) {
+        res.status(authCheck.status).json({
+          ok: false,
+          error: 'Sign in with your verified Owner Google or Admin Email account first to set the Owner PIN.',
+        });
+        return;
+      }
+    }
     const body = (req.body ?? {}) as { pin?: unknown };
     const pin = typeof body.pin === 'string' ? body.pin : '';
     const result = claimInitialOwnerPin(pin);

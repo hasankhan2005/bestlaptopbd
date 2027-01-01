@@ -2,10 +2,8 @@ import { useCallback, Suspense, lazy, useEffect, useState } from 'react';
 import {
   CheckCircle2,
   Clock,
-  Lock,
   Package,
   ShieldAlert,
-  ShieldCheck,
   Truck,
   X,
   XCircle,
@@ -23,6 +21,7 @@ import { CheckoutView } from './components/CheckoutView';
 import { InvoiceModal } from './components/InvoiceModal';
 import { AdminPageSkeleton } from './components/OptimizedImage';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import { AdminLoginPanel } from './components/AdminLoginPanel';
 import {
   buildProductJsonLd,
   buildProductOgMetadata,
@@ -706,8 +705,6 @@ function StoreAppShell() {
           return adminRole === 'staff' ? defaultStaffTab : 'dashboard';
         });
       }
-    } else {
-      setAdminModalTrigger((n) => n + 1);
     }
   }, [
     isAdminEntryUrl,
@@ -1311,47 +1308,10 @@ function StoreAppShell() {
         onOpenProduct={handleOpenProduct}
       >
         {effectiveTab === 'storefront' && isAdminEntryUrl && !adminUnlocked ? (
-          <div className="min-h-[68vh] flex items-center justify-center px-4 py-12">
-            <div className="w-full max-w-md bg-white border border-slate-200 rounded-2xl shadow-sm overflow-hidden">
-              <div className="px-7 py-7 bg-[#081621] text-white text-center space-y-3">
-                <div className="w-12 h-12 rounded-xl bg-white/10 border border-white/15 text-[#EF4A23] flex items-center justify-center mx-auto">
-                  <ShieldCheck className="w-6 h-6" />
-                </div>
-                <div className="space-y-1">
-                  <h1 className="text-xl font-bold tracking-tight text-white">
-                    Admin Panel Access
-                  </h1>
-                  <p className="text-xs text-slate-300">
-                    {state.settings.shopName || 'Best Laptop BD'}
-                    <span className="mx-1.5 text-slate-500" aria-hidden="true">·</span>
-                    Owner Sign In
-                  </p>
-                </div>
-              </div>
-
-              <div className="p-7 space-y-5 text-center">
-                <p className="text-sm text-slate-600 leading-relaxed">
-                  Sign in with your Owner PIN or authorized Google / Email admin account to open the dashboard, orders, products, Users &amp; Roles, and shop settings.
-                </p>
-                <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-center gap-3">
-                  <button
-                    type="button"
-                    onClick={() => setAdminModalTrigger((n) => n + 1)}
-                    className="flex-1 min-h-[46px] inline-flex items-center justify-center gap-2 px-5 py-2.5 bg-[#3749BB] hover:bg-[#2a3998] text-white text-sm font-semibold rounded-xl transition-colors whitespace-nowrap cursor-pointer"
-                  >
-                    <Lock className="w-4 h-4 shrink-0" />
-                    <span>Sign In to Admin Panel</span>
-                  </button>
-                  <a
-                    href={appRouteUrl('/')}
-                    className="min-h-[46px] inline-flex items-center justify-center gap-2 px-5 py-2.5 bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 text-sm font-semibold rounded-xl transition-colors whitespace-nowrap"
-                  >
-                    <span>Back to Home</span>
-                  </a>
-                </div>
-              </div>
-            </div>
-          </div>
+          <AdminLoginPanel
+            homeHref={appRouteUrl('/')}
+            onUnlocked={() => handleUnlockAdmin(true, 'owner')}
+          />
         ) : (
           effectiveTab === 'storefront' && (
             <StorefrontView

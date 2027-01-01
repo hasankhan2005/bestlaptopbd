@@ -34,18 +34,16 @@ export const db = createFirestoreInstance();
 export const auth = getAuth(app);
 export const storage = getStorage(app);
 export const googleProvider = new GoogleAuthProvider();
+googleProvider.setCustomParameters({ prompt: 'select_account' });
 
 export const PRIMARY_ADMIN_EMAIL = 'hasankhan052005@gmail.com';
 
 export function isEmailAllowedAdmin(
   email: string | null | undefined,
-  allowlist?: string[]
+  _allowlist?: string[]
 ): boolean {
   if (!email) return false;
-  const normalized = email.trim().toLowerCase();
-  if (normalized === PRIMARY_ADMIN_EMAIL) return true;
-  if (!Array.isArray(allowlist)) return false;
-  return allowlist.some((item) => item.trim().toLowerCase() === normalized);
+  return email.trim().toLowerCase() === PRIMARY_ADMIN_EMAIL;
 }
 
 export enum OperationType {

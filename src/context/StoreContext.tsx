@@ -1943,13 +1943,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     },
     []
   );
-  const [ownerSessionUnlocked, setOwnerSessionUnlocked] = useState<boolean>(() => {
-    try {
-      return sessionStorage.getItem(ADMIN_UNLOCK_STORAGE_KEY) === '1';
-    } catch {
-      return false;
-    }
-  });
+  const [ownerSessionUnlocked, setOwnerSessionUnlocked] = useState<boolean>(false);
   const ownerSessionUnlockedRef = useRef(ownerSessionUnlocked);
   ownerSessionUnlockedRef.current = ownerSessionUnlocked;
   const [staffUser, setStaffUser] = useState<StaffAccountPublic | null>(null);
@@ -3200,13 +3194,20 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         return { ok: false, error: 'Owner PIN must be at least 4 characters.' };
       }
       try {
+        const headers: Record<string, string> = {
+          'Content-Type': 'application/json',
+          'X-Requested-With': 'BestLaptopBD',
+        };
+        if (auth.currentUser) {
+          const idToken = await auth.currentUser.getIdToken().catch(() => null);
+          if (idToken) {
+            headers.Authorization = `Bearer ${idToken}`;
+          }
+        }
         const res = await fetch('/api/owner/setup-pin', {
           method: 'POST',
           credentials: 'include',
-          headers: {
-            'Content-Type': 'application/json',
-            'X-Requested-With': 'BestLaptopBD',
-          },
+          headers,
           body: JSON.stringify({ pin }),
         });
         const contentType = res.headers.get('content-type') || '';
@@ -5464,6 +5465,13 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         return {
           ok: false,
           error: `Access denied: ${cred.user.email || 'this account'} is not an authorized admin email.`,
+        };
+      }
+      if (!cred.user.emailVerified) {
+        await signOut(auth);
+        return {
+          ok: false,
+          error: 'Access denied: your Google email address must be verified.',
         };
       }
       return { ok: true };

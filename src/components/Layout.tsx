@@ -3106,10 +3106,14 @@ export function Layout({
               <form onSubmit={handleVerifyPin} className="p-6 space-y-4">
                 <p className="text-xs text-slate-600 leading-relaxed">
                   {ownerPinNeedsSetup
-                    ? 'No Owner PIN is configured yet. Create a 4–64 character PIN to protect your Admin Panel, orders, products, and shop settings.'
+                    ? isFirebaseAdmin
+                      ? 'Create a 4–64 character Owner PIN to protect your Admin Panel, orders, products, and shop settings.'
+                      : 'Sign in with your verified Owner Google account below first to set up an Owner PIN. Other accounts are automatically blocked.'
                     : 'Enter your Owner PIN to access dashboard, orders, products, Users & Roles, and shop settings.'}
                 </p>
 
+                {(!ownerPinNeedsSetup || isFirebaseAdmin) && (
+                  <>
                 <div>
                   <label
                     htmlFor="owner-pin-number-input"
@@ -3214,6 +3218,8 @@ export function Layout({
                       : 'Unlock'}
                   </button>
                 </div>
+                  </>
+                )}
 
                 <div className="pt-2 border-t border-slate-100 space-y-2">
                   {isFirebaseAdmin ? (

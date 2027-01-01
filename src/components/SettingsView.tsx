@@ -92,14 +92,6 @@ export function SettingsView() {
   const [warrantyNote, setWarrantyNote] = useState(state.settings.warrantyNote);
   const [adminPin, setAdminPin] = useState('');
   const [showAdminPin, setShowAdminPin] = useState(false);
-  const [allowedAdminEmailsText, setAllowedAdminEmailsText] = useState(() => {
-    const list =
-      Array.isArray(state.settings.allowedAdminEmails) &&
-      state.settings.allowedAdminEmails.length > 0
-        ? state.settings.allowedAdminEmails
-        : [PRIMARY_ADMIN_EMAIL];
-    return list.join(', ');
-  });
   const [syncingCloud, setSyncingCloud] = useState(false);
   const [logoUrl, setLogoUrl] = useState(state.settings.logoUrl || '');
   const [facebookUrl, setFacebookUrl] = useState(
@@ -137,12 +129,6 @@ export function SettingsView() {
     setLowStockLimit(String(state.settings.lowStockLimit ?? 3));
     setWarrantyNote(state.settings.warrantyNote || '');
     setLogoUrl(state.settings.logoUrl || '');
-    const emailList =
-      Array.isArray(state.settings.allowedAdminEmails) &&
-      state.settings.allowedAdminEmails.length > 0
-        ? state.settings.allowedAdminEmails
-        : [PRIMARY_ADMIN_EMAIL];
-    setAllowedAdminEmailsText(emailList.join(', '));
     setFacebookUrl(state.homePage?.footer?.facebookUrl ?? 'https://www.facebook.com');
     setYoutubeUrl(state.homePage?.footer?.youtubeUrl ?? 'https://www.youtube.com');
     setInstagramUrl(state.homePage?.footer?.instagramUrl ?? 'https://www.instagram.com');
@@ -421,13 +407,6 @@ export function SettingsView() {
     const delivery = Math.max(0, Math.round(Number(defaultDeliveryCharge) || 0));
     const inDhaka = Math.max(0, Math.round(Number(insideDhakaCharge) || 0));
     const outDhaka = Math.max(0, Math.round(Number(outsideDhakaCharge) || 0));
-    const parsedEmails = allowedAdminEmailsText
-      .split(/[\s,;]+/)
-      .map((s) => s.trim().toLowerCase())
-      .filter((s) => s.includes('@'));
-    if (!parsedEmails.includes(PRIMARY_ADMIN_EMAIL.toLowerCase())) {
-      parsedEmails.unshift(PRIMARY_ADMIN_EMAIL.toLowerCase());
-    }
     isDirtyRef.current = false;
     updateSettings({
       shopName: shopName.trim() || 'Best Laptop BD',
@@ -442,7 +421,7 @@ export function SettingsView() {
       ...(isOwner
         ? {
             ...(cleanNewPin.length >= 4 ? { adminPin: cleanNewPin } : {}),
-            allowedAdminEmails: Array.from(new Set(parsedEmails)).slice(0, 20),
+            allowedAdminEmails: [PRIMARY_ADMIN_EMAIL],
           }
         : {}),
       logoUrl: logoUrl.trim() || undefined,
@@ -1011,17 +990,13 @@ export function SettingsView() {
 
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Allowed Admin Emails (comma-separated)
+                Authorized Owner Gmail (Locked)
               </label>
-              <input
-                type="text"
-                value={allowedAdminEmailsText}
-                onChange={(e) => setAllowedAdminEmailsText(e.target.value)}
-                placeholder={PRIMARY_ADMIN_EMAIL}
-                className="w-full px-3 py-2 text-xs font-mono-num bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
-              />
+              <div className="w-full px-3 py-2 text-xs font-mono-num bg-slate-100 text-slate-800 border border-slate-200 rounded-lg select-all">
+                {PRIMARY_ADMIN_EMAIL}
+              </div>
               <p className="text-[11px] text-slate-500 mt-1">
-                Primary admin ({PRIMARY_ADMIN_EMAIL}) is always permitted. Only verified emails in this list can access /admin.
+                Only this verified Gmail account is allowed to access the Admin Panel. All other Gmail accounts are strictly blocked.
               </p>
             </div>
 

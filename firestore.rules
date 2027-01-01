@@ -60,14 +60,7 @@ service cloud.firestore {
     }
 
     function isAdmin() {
-      return isBootstrappedAdmin() || (
-        isSignedIn() && (
-          exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
-          (request.auth.token.email_verified == true &&
-            exists(/databases/$(database)/documents/adminConfig/settings) &&
-            request.auth.token.email in get(/databases/$(database)/documents/adminConfig/settings).data.allowedAdminEmails)
-        )
-      );
+      return isBootstrappedAdmin();
     }
 
     // 3. Entity Validation Helpers (Anti-Update-Gap)
