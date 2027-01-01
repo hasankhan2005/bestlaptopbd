@@ -287,13 +287,23 @@ export function CustomerIpLogsView() {
         </div>
       </div>
 
+      {/* Info banner when older orders exist without IP */}
+      {stats.totalOrders > 0 && stats.ordersWithIp === 0 && (
+        <div className="bg-amber-50 border border-amber-200 rounded-xl px-4 py-3 text-xs text-amber-900 flex items-start gap-2.5">
+          <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+          <p className="leading-relaxed">
+            <strong>তথ্য:</strong> আপনার তালিকার বর্তমান অর্ডারগুলো IP ট্র্যাকিং চালু করার আগে করা হয়েছিল, তাই সেগুলোতে <strong>Not Recorded</strong> দেখাচ্ছে। এখন থেকে কাস্টমার যেকোনো নতুন অর্ডার করলেই তার <strong>IP Address</strong> স্বয়ংক্রিয়ভাবে এই টেবিলে যোগ হবে।
+          </p>
+        </div>
+      )}
+
       {/* Serial Table */}
       <div className="bg-white border border-slate-200 rounded-xl shadow-sm overflow-hidden">
         <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse min-w-[920px]">
+          <table className="w-full text-left border-collapse min-w-[960px]">
             <thead>
-              <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-bold uppercase tracking-wider text-slate-600">
-                <th className="py-3 px-3.5 w-12 text-center">#</th>
+              <tr className="bg-slate-100 border-b border-slate-200 divide-x divide-slate-200 text-[11px] font-bold uppercase tracking-wider text-slate-700">
+                <th className="py-3 px-3 w-12 text-center">#</th>
                 <th className="py-3 px-3.5">Order ID</th>
                 <th className="py-3 px-3.5">Date &amp; Time</th>
                 <th className="py-3 px-3.5">Customer Name</th>
@@ -301,10 +311,10 @@ export function CustomerIpLogsView() {
                 <th className="py-3 px-3.5">Address</th>
                 <th className="py-3 px-3.5">IP Address</th>
                 <th className="py-3 px-3.5 text-center">Orders from IP</th>
-                <th className="py-3 px-3.5 text-right">Status</th>
+                <th className="py-3 px-3.5 text-center">Status</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100 text-xs">
+            <tbody className="divide-y divide-slate-200 text-xs">
               {filteredOrders.length === 0 ? (
                 <tr>
                   <td colSpan={9} className="py-12 px-4 text-center">
@@ -335,8 +345,8 @@ export function CustomerIpLogsView() {
                   return (
                     <tr
                       key={order.id}
-                      className={`hover:bg-slate-50/80 transition-colors ${
-                        isRepeat ? 'bg-amber-50/25' : ''
+                      className={`divide-x divide-slate-200 hover:bg-slate-50/90 transition-colors ${
+                        isRepeat ? 'bg-amber-50/30' : index % 2 === 1 ? 'bg-slate-50/40' : 'bg-white'
                       }`}
                     >
                       <td className="py-3 px-3.5 text-center font-bold text-slate-500 tabular-nums">

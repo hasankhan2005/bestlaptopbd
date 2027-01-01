@@ -161,6 +161,7 @@ export interface StaffOrderView {
   date: string;
   processedAt?: string;
   deliveredAt?: string;
+  customerIp?: string;
   phoneConfirmed?: boolean;
   phoneConfirmedAt?: string;
   courierName?: string;
@@ -2142,9 +2143,24 @@ export function syncOwnerWorkspaceSnapshot(input: {
           const pendingOrd = existingPendingOrders.get(o.id);
           if (pendingOrd) return pendingOrd;
           const prevOrd = existingOrderMap.get(o.id);
-          return prevOrd?.stockDeducted && o.stockDeducted === undefined
-            ? { ...o, stockDeducted: true }
-            : o;
+          if (!prevOrd) return o;
+          return {
+            ...o,
+            ...(prevOrd.stockDeducted && o.stockDeducted === undefined
+              ? { stockDeducted: true }
+              : {}),
+            ...(prevOrd.customerIp && !o.customerIp
+              ? { customerIp: prevOrd.customerIp }
+              : {}),
+            ...(prevOrd.phoneConfirmed && o.phoneConfirmed === undefined
+              ? {
+                  phoneConfirmed: true,
+                  ...(prevOrd.phoneConfirmedAt && !o.phoneConfirmedAt
+                    ? { phoneConfirmedAt: prevOrd.phoneConfirmedAt }
+                    : {}),
+                }
+              : {}),
+          };
         }),
         ...preservedRemoteOnly,
       ];

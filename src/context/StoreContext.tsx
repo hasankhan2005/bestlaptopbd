@@ -1552,6 +1552,7 @@ function buildFirestoreOrderCreatePayload(order: CustomerOrder): Record<string, 
     customerPhone: validPhone.slice(0, 40),
     customerEmail: order.customerEmail?.trim() ? order.customerEmail.trim().slice(0, 200) : undefined,
     address: order.address?.trim() ? order.address.trim().slice(0, 500) : undefined,
+    customerIp: sanitizeIpAddress(order.customerIp),
     paymentMethod: order.paymentMethod || 'Cash',
     transactionId: order.transactionId?.trim() ? order.transactionId.trim().slice(0, 120) : undefined,
     senderPhone: order.senderPhone?.trim() ? order.senderPhone.trim().slice(0, 40) : undefined,
@@ -1647,6 +1648,46 @@ function buildFirestoreOrderSyncPayload(
     createdBy: order.createdBy,
     updatedBy: order.updatedBy,
     ...(isCreate ? { createdAt: serverTimestamp() } : {}),
+    updatedAt: serverTimestamp(),
+  });
+}
+
+function buildFirestoreOrderUpdateOnlyPayload(order: CustomerOrder): Record<string, unknown> {
+  return stripUndefinedDeep({
+    status: order.status || 'Pending',
+    processedAt: order.processedAt?.slice(0, 64),
+    deliveredAt: order.deliveredAt?.slice(0, 64),
+    phoneConfirmed: typeof order.phoneConfirmed === 'boolean' ? order.phoneConfirmed : undefined,
+    phoneConfirmedAt: order.phoneConfirmedAt?.slice(0, 64),
+    courierName: order.courierName?.trim() ? order.courierName.trim().slice(0, 120) : undefined,
+    saleId: order.saleId ? order.saleId.slice(0, 128) : undefined,
+    invoiceNumber: order.invoiceNumber?.slice(0, 64),
+    paymentMethod: order.paymentMethod || 'Cash',
+    paymentStatus: order.paymentStatus || 'Pending',
+    paymentAmount:
+      typeof order.paymentAmount === 'number' && order.paymentAmount >= 0
+        ? order.paymentAmount
+        : Math.max(0, Number(order.total) || 0),
+    advanceAmount:
+      typeof order.advanceAmount === 'number' && order.advanceAmount >= 0
+        ? order.advanceAmount
+        : undefined,
+    remainingDue:
+      typeof order.remainingDue === 'number' && order.remainingDue >= 0
+        ? order.remainingDue
+        : undefined,
+    isPaid: Boolean(order.isPaid),
+    paymentVerifiedAt: order.paymentVerifiedAt?.slice(0, 64),
+    paymentRejectedAt: order.paymentRejectedAt?.slice(0, 64),
+    paymentVerifiedBy: order.paymentVerifiedBy?.slice(0, 160),
+    transactionId: order.transactionId?.trim() ? order.transactionId.trim().slice(0, 120) : undefined,
+    senderPhone: order.senderPhone?.trim() ? order.senderPhone.trim().slice(0, 40) : undefined,
+    deliveryCharge: Math.max(0, Number(order.deliveryCharge) || 0),
+    total: Math.max(0, Number(order.total) || 0),
+    discount: typeof order.discount === 'number' && order.discount >= 0 ? order.discount : undefined,
+    notes: order.notes?.trim() ? order.notes.trim().slice(0, 1000) : undefined,
+    ...(typeof order.stockDeducted === 'boolean' ? { stockDeducted: order.stockDeducted } : {}),
+    updatedBy: order.updatedBy,
     updatedAt: serverTimestamp(),
   });
 }
@@ -2955,18 +2996,35 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         new Date(b.date).getTime() - new Date(a.date).getTime();
 
       setState((prev) => {
+        const prevOrders = prev.customerOrders ?? [];
         const mergedOrderMap = new Map<string, CustomerOrder>();
-        for (const existing of prev.customerOrders ?? []) {
+        for (const existing of prevOrders) {
           mergedOrderMap.set(existing.id, existing);
         }
+        let ordersChanged = false;
         for (const remoteOrd of incomingOrders) {
           const prevOrd = mergedOrderMap.get(remoteOrd.id);
-          mergedOrderMap.set(
-            remoteOrd.id,
-            prevOrd ? { ...prevOrd, ...remoteOrd } : remoteOrd
-          );
+          const touchedAt = touchedLedgerIdsRef.current.get('customerOrders')?.get(remoteOrd.id);
+          if (prevOrd && touchedAt !== undefined && Date.now() - touchedAt < 15000) {
+            continue;
+          }
+          const nextMerged = prevOrd
+            ? {
+                ...prevOrd,
+                ...remoteOrd,
+                ...(prevOrd.customerIp && !remoteOrd.customerIp
+                  ? { customerIp: prevOrd.customerIp }
+                  : {}),
+              }
+            : remoteOrd;
+          if (!prevOrd || JSON.stringify(prevOrd) !== JSON.stringify(nextMerged)) {
+            ordersChanged = true;
+          }
+          mergedOrderMap.set(remoteOrd.id, nextMerged);
         }
-        const nextOrders = Array.from(mergedOrderMap.values()).sort(sortByDateDesc);
+        const nextOrders = ordersChanged
+          ? Array.from(mergedOrderMap.values()).sort(sortByDateDesc)
+          : prevOrders;
 
         const recentlyWritten = Date.now() - lastOwnerWriteAtRef.current < 8000;
         const nextSales = mergeById(prev.sales, payload.sales, recentlyWritten, sortByDateDesc);
@@ -2997,16 +3055,57 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           sortByDateDesc
         );
 
+        const salesChanged =
+          nextSales.length !== prev.sales.length ||
+          (payload.sales?.length ?? 0) > 0 && JSON.stringify(nextSales) !== JSON.stringify(prev.sales);
+        const customersChanged =
+          nextCustomers.length !== prev.customers.length ||
+          (payload.customers?.length ?? 0) > 0 &&
+            JSON.stringify(nextCustomers) !== JSON.stringify(prev.customers);
+        const dueChanged =
+          nextDuePayments.length !== prev.duePayments.length ||
+          (payload.duePayments?.length ?? 0) > 0 &&
+            JSON.stringify(nextDuePayments) !== JSON.stringify(prev.duePayments);
+        const purchasesChanged =
+          nextPurchases.length !== prev.purchases.length ||
+          (payload.purchases?.length ?? 0) > 0 &&
+            JSON.stringify(nextPurchases) !== JSON.stringify(prev.purchases);
+        const suppliersChanged =
+          nextSuppliers.length !== (prev.suppliers ?? []).length ||
+          (payload.suppliers?.length ?? 0) > 0 &&
+            JSON.stringify(nextSuppliers) !== JSON.stringify(prev.suppliers ?? []);
+        const supplierPaymentsChanged =
+          nextSupplierPayments.length !== (prev.supplierPayments ?? []).length ||
+          (payload.supplierPayments?.length ?? 0) > 0 &&
+            JSON.stringify(nextSupplierPayments) !== JSON.stringify(prev.supplierPayments ?? []);
+        const expensesChanged =
+          nextExpenses.length !== (prev.expenses ?? []).length ||
+          (payload.expenses?.length ?? 0) > 0 &&
+            JSON.stringify(nextExpenses) !== JSON.stringify(prev.expenses ?? []);
+
+        if (
+          !ordersChanged &&
+          !salesChanged &&
+          !customersChanged &&
+          !dueChanged &&
+          !purchasesChanged &&
+          !suppliersChanged &&
+          !supplierPaymentsChanged &&
+          !expensesChanged
+        ) {
+          return prev;
+        }
+
         return {
           ...prev,
-          customerOrders: nextOrders,
-          sales: nextSales,
-          customers: nextCustomers,
-          duePayments: nextDuePayments,
-          purchases: nextPurchases,
-          suppliers: nextSuppliers,
-          supplierPayments: nextSupplierPayments,
-          expenses: nextExpenses,
+          customerOrders: ordersChanged ? nextOrders : prevOrders,
+          sales: salesChanged ? nextSales : prev.sales,
+          customers: customersChanged ? nextCustomers : prev.customers,
+          duePayments: dueChanged ? nextDuePayments : prev.duePayments,
+          purchases: purchasesChanged ? nextPurchases : prev.purchases,
+          suppliers: suppliersChanged ? nextSuppliers : prev.suppliers,
+          supplierPayments: supplierPaymentsChanged ? nextSupplierPayments : prev.supplierPayments,
+          expenses: expensesChanged ? nextExpenses : prev.expenses,
         };
       });
 
@@ -4240,7 +4339,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           upsertFirestoreDoc(
             doc(db, 'orders', oid),
             buildFirestoreOrderSyncPayload(normOrd, true),
-            buildFirestoreOrderSyncPayload(normOrd, false)
+            buildFirestoreOrderUpdateOnlyPayload(normOrd)
           )
         );
       }
@@ -4332,7 +4431,9 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           return {
             ...(data as unknown as CustomerOrder),
             id: d.id,
-          };
+            ...(data.updatedAt ? { updatedAt: tsToIso(data.updatedAt) } : {}),
+            ...(data.createdAt ? { createdAt: tsToIso(data.createdAt) } : {}),
+          } as CustomerOrder;
         });
         list.sort(sortByDateDesc);
 
@@ -5185,6 +5286,9 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
                     status: op.order.status,
                     stockDeducted: op.order.stockDeducted,
                     processedAt: op.order.processedAt,
+                    phoneConfirmed: op.order.phoneConfirmed,
+                    phoneConfirmedAt: op.order.phoneConfirmedAt,
+                    courierName: op.order.courierName,
                     paymentMethod: op.order.paymentMethod,
                     transactionId: op.order.transactionId,
                     senderPhone: op.order.senderPhone,
@@ -10604,6 +10708,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           .catch(() => undefined);
       } else if (isFirebaseAdmin) {
         const oid = sanitizeDocId(orderId);
+        markLedgerTouched('customerOrders', orderId);
+        markLedgerTouched('sales', newSale.id);
         void ensureAndUpdateOrder(
           oid,
           stripUndefinedDeep({
@@ -10625,13 +10731,19 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
             updatedAt: serverTimestamp(),
           }),
           order
-        ).catch((err) => handleFirestoreError(err, OperationType.UPDATE, `orders/${oid}`));
+        ).catch((err) => {
+          console.error(`Failed to persist delivered order ${oid}:`, err);
+          notify('অর্ডার ডেলিভারি ক্লাউডে সেভ করতে সমস্যা হয়েছে। ইন্টারনেট চেক করে আবার চেষ্টা করুন।', 'error');
+        });
 
         const sid = sanitizeDocId(newSale.id);
         void setDoc(
           doc(db, 'sales', sid),
           buildFirestoreSalePayload({ ...newSale, id: sid }, true)
-        ).catch((err) => handleFirestoreError(err, OperationType.CREATE, `sales/${sid}`));
+        ).catch((err) => {
+          console.error(`Failed to persist sale ${sid}:`, err);
+          notify('ইনভয়েস ক্লাউডে সেভ করতে সমস্যা হয়েছে।', 'error');
+        });
 
         updatedOrderProductsMap.forEach((nextProd, prodId) => {
           const pid = sanitizeDocId(prodId);
@@ -10639,16 +10751,17 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
             doc(db, 'products', pid),
             buildFirestoreProductPayload(nextProd, true),
             buildFirestoreProductPayload(nextProd, false)
-          ).catch((err) => handleFirestoreError(err, OperationType.UPDATE, `products/${pid}`));
+          ).catch((err) => console.error(`Failed to update product stock ${pid}:`, err));
         });
 
         if (changedCustomer) {
           const cid = sanitizeDocId(changedCustomer.id);
+          markLedgerTouched('customers', changedCustomer.id);
           void upsertFirestoreDoc(
             doc(db, 'customers', cid),
             buildFirestoreCustomerPayload({ ...changedCustomer, id: cid }, true),
             buildFirestoreCustomerPayload({ ...changedCustomer, id: cid }, false)
-          ).catch((err) => handleFirestoreError(err, OperationType.WRITE, `customers/${cid}`));
+          ).catch((err) => console.error(`Failed to update customer ${cid}:`, err));
         }
         syncOwnerWorkspacePatch({
           products: nextProducts,
@@ -10755,6 +10868,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       accountRole,
       firebaseUser,
       markProductTouched,
+      markLedgerTouched,
       staffSignOut,
       applySanitizedStaffWorkspace,
       syncOwnerWorkspacePatch,
@@ -10888,6 +11002,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         o.id === orderId && updatedOrder ? updatedOrder : o
       );
       customerOrdersRef.current = nextOrdersList;
+      markLedgerTouched('customerOrders', orderId);
 
       setState((prev) => ({
         ...prev,
@@ -11039,7 +11154,10 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
             updatedAt: serverTimestamp(),
           }),
           target
-        ).catch((err) => handleFirestoreError(err, OperationType.UPDATE, `orders/${oid}`));
+        ).catch((err) => {
+          console.error(`Failed to persist order update ${oid}:`, err);
+          notify('অর্ডার আপডেট ক্লাউডে সেভ হয়নি। ইন্টারনেট সংযোগ চেক করে আবার চেষ্টা করুন।', 'error');
+        });
 
         changedProductsMap.forEach((nextProd, prodId) => {
           const pid = sanitizeDocId(prodId);
@@ -11047,7 +11165,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
             doc(db, 'products', pid),
             buildFirestoreProductPayload(nextProd, true),
             buildFirestoreProductPayload(nextProd, false)
-          ).catch((err) => handleFirestoreError(err, OperationType.UPDATE, `products/${pid}`));
+          ).catch((err) => console.error(`Failed to update product stock ${pid}:`, err));
         });
         syncOwnerWorkspacePatch({
           ...(changedProductsMap.size > 0 ? { products: nextProductsList } : {}),
@@ -11068,6 +11186,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           headers,
           body: JSON.stringify({
             status,
+            ...(meta?.phoneConfirmed !== undefined ? { phoneConfirmed: meta.phoneConfirmed } : {}),
+            ...(meta?.phoneConfirmedAt ? { phoneConfirmedAt: meta.phoneConfirmedAt } : {}),
             ...(meta?.courierName !== undefined
               ? { courierName: meta.courierName.trim().slice(0, 120) }
               : {}),
@@ -11123,6 +11243,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       accountRole,
       firebaseUser,
       markProductTouched,
+      markLedgerTouched,
       staffSignOut,
       applySanitizedStaffWorkspace,
       mergeIncomingProductsNonDestructive,

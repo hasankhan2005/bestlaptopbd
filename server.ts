@@ -1412,15 +1412,26 @@ async function startServer() {
       res.status(authRes.status).json({ ok: false, error: authRes.error });
       return;
     }
-    const body = (req.body ?? {}) as { status?: unknown; courierName?: unknown };
+    const body = (req.body ?? {}) as {
+      status?: unknown;
+      courierName?: unknown;
+      phoneConfirmed?: unknown;
+      phoneConfirmedAt?: unknown;
+    };
     const status = typeof body.status === 'string' ? (body.status as OrderStatus) : 'Pending';
     const courierName =
       typeof body.courierName === 'string' ? body.courierName.trim().slice(0, 120) : undefined;
-    const result = ownerUpdateOrderStatus(
-      req.params.orderId,
-      status,
-      courierName !== undefined ? { courierName } : undefined
-    );
+    const phoneConfirmed =
+      typeof body.phoneConfirmed === 'boolean' ? body.phoneConfirmed : undefined;
+    const phoneConfirmedAt =
+      typeof body.phoneConfirmedAt === 'string' && body.phoneConfirmedAt.trim()
+        ? body.phoneConfirmedAt.trim().slice(0, 64)
+        : undefined;
+    const result = ownerUpdateOrderStatus(req.params.orderId, status, {
+      ...(courierName !== undefined ? { courierName } : {}),
+      ...(phoneConfirmed !== undefined ? { phoneConfirmed } : {}),
+      ...(phoneConfirmedAt ? { phoneConfirmedAt } : {}),
+    });
     if (!result.ok) {
       res.status(result.status).json({ ok: false, error: result.error });
       return;

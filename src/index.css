@@ -301,7 +301,7 @@
 }
 
 .admin-page-enter {
-  animation: admin-page-enter 200ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation: none;
 }
 
 @media (prefers-reduced-motion: reduce) {
