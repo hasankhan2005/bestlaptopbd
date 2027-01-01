@@ -29,6 +29,7 @@ import {
   findProductByUrlKey,
 } from './utils/productShare';
 import { getDefaultLandingTab } from './utils/accountPermissions';
+import { getLocalMyOrders, updateLocalMyOrderStatus } from './utils/myOrdersHistory';
 import { AdminRole, NavTab, ProductCategory, Sale, StaffAccountPublic } from './types/store';
 
 const DashboardView = lazy(() =>
@@ -110,6 +111,11 @@ const PaymentsView = lazy(() =>
     default: m.PaymentsView,
   }))
 );
+const CustomerIpLogsView = lazy(() =>
+  import('./components/CustomerIpLogsView').then((m) => ({
+    default: m.CustomerIpLogsView,
+  }))
+);
 
 const ADMIN_ONLY_TABS: NavTab[] = [
   'dashboard',
@@ -121,6 +127,7 @@ const ADMIN_ONLY_TABS: NavTab[] = [
   'categories-brands',
   'combos',
   'customers',
+  'customer-ips',
   'stock-requests',
   'reviews',
   'questions',
@@ -265,6 +272,8 @@ function extractAdminTabFromLocation(): {
     '/categories-brands': 'categories-brands',
     '/combos': 'combos',
     '/customers': 'customers',
+    '/customer-ips': 'customer-ips',
+    '/ip-logs': 'customer-ips',
     '/stock-requests': 'stock-requests',
     '/reviews': 'reviews',
     '/questions': 'questions',
@@ -338,6 +347,7 @@ function StoreAppShell() {
     adminSignOut,
     ownerSessionUnlocked,
     sessionRestoreReady,
+    authReady,
     ownerPinLock,
     notify,
   } = useStore();
@@ -389,6 +399,7 @@ function StoreAppShell() {
   } | null>(null);
 
   const adminUnlocked = Boolean(staffUser) || ownerSessionUnlocked;
+  const authRestoreDone = sessionRestoreReady && authReady;
 
   const [customerCartOpen, setCustomerCartOpen] = useState(false);
   const [adminModalTrigger, setAdminModalTrigger] = useState(0);
@@ -477,9 +488,14 @@ function StoreAppShell() {
     setTrackingError(null);
 
     const buildLocalFallback = () => {
-      const matched = (state.customerOrders || []).find(
-        (o) => o.orderNumber.toUpperCase() === trackingOrderNumber.toUpperCase()
-      );
+      const targetUpper = trackingOrderNumber.toUpperCase();
+      const matched =
+        (state.customerOrders || []).find(
+          (o) => o.orderNumber.toUpperCase() === targetUpper
+        ) ||
+        getLocalMyOrders().find(
+          (o) => o.orderNumber.toUpperCase() === targetUpper
+        );
       if (!matched) return null;
       return {
         orderNumber: matched.orderNumber,
@@ -496,26 +512,37 @@ function StoreAppShell() {
       };
     };
 
+    type TrackPayload = {
+      orderNumber: string;
+      status: 'Pending' | 'Processing' | 'Out for Delivery' | 'Delivered' | 'Cancelled';
+      courierName?: string;
+      date: string;
+      processedAt?: string;
+      deliveredAt?: string;
+      total: number;
+      items: Array<{ productName: string; quantity: number }>;
+    };
+
     void fetch(`/api/orders/track/${encodeURIComponent(trackingOrderNumber)}`)
       .then(async (res) => {
         if (!res.ok) return null;
         const json = (await res.json()) as {
           ok?: boolean;
-          order?: {
-            orderNumber: string;
-            status: 'Pending' | 'Processing' | 'Out for Delivery' | 'Delivered' | 'Cancelled';
-            courierName?: string;
-            date: string;
-            processedAt?: string;
-            deliveredAt?: string;
-            total: number;
-            items: Array<{ productName: string; quantity: number }>;
-          };
+          tracking?: TrackPayload;
+          order?: TrackPayload;
         };
-        return json?.ok && json.order ? json.order : null;
+        const payload = json?.ok ? json.tracking || json.order : null;
+        return payload || null;
       })
       .then((remote) => {
         if (!active) return;
+        if (remote) {
+          updateLocalMyOrderStatus(remote.orderNumber, remote.status, {
+            courierName: remote.courierName,
+            processedAt: remote.processedAt,
+            deliveredAt: remote.deliveredAt,
+          });
+        }
         const resolved = remote || buildLocalFallback();
         if (resolved) {
           setTrackingData(resolved);
@@ -660,7 +687,7 @@ function StoreAppShell() {
   ]);
 
   useEffect(() => {
-    if (!sessionRestoreReady) return;
+    if (!authRestoreDone) return;
     if (typeof window !== 'undefined') {
       try {
         if (ADMIN_ONLY_TABS.includes(activeTab) && adminUnlocked) {
@@ -678,10 +705,10 @@ function StoreAppShell() {
     if (!adminUnlocked && !isAdminEntryUrl && ADMIN_ONLY_TABS.includes(activeTab)) {
       setActiveTab('storefront');
     }
-  }, [activeTab, adminUnlocked, isAdminEntryUrl, sessionRestoreReady]);
+  }, [activeTab, adminUnlocked, isAdminEntryUrl, authRestoreDone]);
 
   useEffect(() => {
-    if (!isAdminEntryUrl || !sessionRestoreReady) return;
+    if (!isAdminEntryUrl || !authRestoreDone) return;
     if (adminUnlocked) {
       const target = initialAdminEntry.requestedTab;
       if (target) {
@@ -708,7 +735,7 @@ function StoreAppShell() {
     }
   }, [
     isAdminEntryUrl,
-    sessionRestoreReady,
+    authRestoreDone,
     adminUnlocked,
     adminRole,
     defaultStaffTab,
@@ -1308,10 +1335,14 @@ function StoreAppShell() {
         onOpenProduct={handleOpenProduct}
       >
         {effectiveTab === 'storefront' && isAdminEntryUrl && !adminUnlocked ? (
-          <AdminLoginPanel
-            homeHref={appRouteUrl('/')}
-            onUnlocked={() => handleUnlockAdmin(true, 'owner')}
-          />
+          !authRestoreDone ? (
+            <AdminPageSkeleton />
+          ) : (
+            <AdminLoginPanel
+              homeHref={appRouteUrl('/')}
+              onUnlocked={() => handleUnlockAdmin(true, 'owner')}
+            />
+          )
         ) : (
           effectiveTab === 'storefront' && (
             <StorefrontView
@@ -1422,6 +1453,8 @@ function StoreAppShell() {
                       onOpenInvoice={(sale) => setActiveInvoice(sale)}
                     />
                   )}
+                  {effectiveTab === 'customer-ips' &&
+                    canAccessAdminTab('customer-ips', adminRole) && <CustomerIpLogsView />}
                   {effectiveTab === 'pos' && canAccessAdminTab('pos', adminRole) && (
                     <PosView onSaleCompleted={(sale) => setActiveInvoice(sale)} />
                   )}

@@ -314,6 +314,7 @@ interface PersistedSocialChannelsConfig {
   links: SocialChannelLinks;
   whatsappPhoneNumberId?: string;
   whatsappAccessToken?: string;
+  whatsappAlertsEnabled?: boolean;
   metaPageId?: string;
   metaIgAccountId?: string;
   metaPageAccessToken?: string;
@@ -3796,6 +3797,7 @@ export function getSocialChannelRuntimeSecrets() {
     links: { ...(cfg.links ?? {}) },
     whatsappAccessToken: waSource === 'env' ? envWaToken : runtimeWaToken,
     whatsappPhoneNumberId: waSource === 'env' ? envWaPhoneId : runtimeWaPhoneId,
+    whatsappAlertsEnabled: cfg.whatsappAlertsEnabled !== false,
     whatsappSource: waSource,
     metaPageAccessToken: metaSource === 'env' ? envMetaToken : runtimeMetaToken,
     metaPageId: envMetaPageId || runtimeMetaPageId,
@@ -3845,6 +3847,7 @@ export function saveSocialChannelConfig(input: {
   links?: Partial<SocialChannelLinks>;
   whatsappPhoneNumberId?: string;
   whatsappAccessToken?: string;
+  whatsappAlertsEnabled?: boolean;
   clearWhatsappApi?: boolean;
   metaPageId?: string;
   metaIgAccountId?: string;
@@ -3893,6 +3896,12 @@ export function saveSocialChannelConfig(input: {
       : typeof input.whatsappAccessToken === 'string' && input.whatsappAccessToken.trim()
         ? input.whatsappAccessToken.trim().slice(0, 600)
         : prev.whatsappAccessToken || '',
+    whatsappAlertsEnabled:
+      input.clearWhatsappApi
+        ? false
+        : typeof input.whatsappAlertsEnabled === 'boolean'
+          ? input.whatsappAlertsEnabled
+          : prev.whatsappAlertsEnabled !== false,
     metaPageId: input.clearMetaApi
       ? ''
       : typeof input.metaPageId === 'string' && input.metaPageId.trim()

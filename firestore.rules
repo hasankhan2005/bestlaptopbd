@@ -218,7 +218,7 @@ service cloud.firestore {
         ]) &&
         data.keys().hasOnly([
           'id', 'orderNumber', 'customerUid', 'customerAccountId', 'customerName', 'customerPhone',
-          'customerEmail', 'address', 'paymentMethod', 'paymentStatus', 'paymentAmount',
+          'customerEmail', 'address', 'customerIp', 'paymentMethod', 'paymentStatus', 'paymentAmount',
           'advanceAmount', 'remainingDue', 'isPaid', 'paymentVerifiedAt', 'paymentRejectedAt',
           'paymentVerifiedBy', 'transactionId', 'senderPhone',
           'couponCode', 'discount', 'notes',
@@ -234,6 +234,7 @@ service cloud.firestore {
         data.customerPhone is string && data.customerPhone.size() >= 6 && data.customerPhone.size() <= 40 &&
         isOptString(data, 'customerEmail', 200) &&
         isOptString(data, 'address', 500) &&
+        (!('customerIp' in data) || (data.customerIp is string && data.customerIp.size() >= 3 && data.customerIp.size() <= 64 && data.customerIp.matches('^[0-9a-fA-F.:]+$'))) &&
         (!('paymentMethod' in data) || data.paymentMethod in ['Cash', 'bKash', 'Nagad', 'Rocket', 'Card', 'Due']) &&
         (!('paymentStatus' in data) || data.paymentStatus in ['Pending', 'Verified', 'Rejected']) &&
         isOptNumber(data, 'paymentAmount', 0) &&

@@ -18,6 +18,7 @@ import {
   FileCheck2,
   FileSpreadsheet,
   Gift,
+  Globe,
   HelpCircle,
   Home,
   Info,
@@ -83,6 +84,11 @@ import { searchCatalogProducts } from '../utils/searchMatch';
 import { STAFF_ROLE_DEFINITIONS } from '../utils/accountPermissions';
 import { OptimizedImage } from './OptimizedImage';
 import { HardwareIllustration } from './HardwareIllustration';
+import {
+  getLocalMyOrders,
+  mergeLocalAndCloudMyOrders,
+  subscribeMyOrdersChange,
+} from '../utils/myOrdersHistory';
 
 export interface AccountInvitePrefill {
   name: string;
@@ -459,6 +465,14 @@ const ADMIN_NAV_GROUPS: {
         description: 'Customer directory, order history & due collection',
       },
       {
+        id: 'customer-ips',
+        label: 'Customer IP Logs',
+        icon: Globe,
+        groupId: 'customers',
+        group: 'Customers',
+        description: 'Customer names, phones, addresses & order IP addresses',
+      },
+      {
         id: 'reviews',
         label: 'Reviews',
         icon: Star,
@@ -648,7 +662,7 @@ export function Layout({
     updateCartQty,
     removeFromCart,
     clearCart,
-    placeCustomerOrder,
+    placeCustomerOrderAsync,
     exportBackup,
     backupNeededToday,
     backupReminderDismissedToday,
@@ -687,6 +701,14 @@ export function Layout({
 
   // Customer Login & Profile modal
   const [customerAccountOpen, setCustomerAccountOpen] = useState(false);
+  const [customerAccountInitialTab, setCustomerAccountInitialTab] = useState<'account' | 'orders'>('account');
+  const [localMyOrdersCount, setLocalMyOrdersCount] = useState<number>(() => getLocalMyOrders().length);
+
+  useEffect(() => {
+    return subscribeMyOrdersChange(() => {
+      setLocalMyOrdersCount(getLocalMyOrders().length);
+    });
+  }, []);
 
   // Private Admin + Accounts Ledger drawer & Owner/Account login modal
   const [adminDrawerOpen, setAdminDrawerOpen] = useState(false);
@@ -879,6 +901,7 @@ export function Layout({
 
   useEffect(() => {
     if (customerAccountModalTrigger > 0) {
+      setCustomerAccountInitialTab('orders');
       setCustomerAccountOpen(true);
     }
   }, [customerAccountModalTrigger]);
@@ -1408,7 +1431,7 @@ export function Layout({
     setCustomerDrawerOpen(false);
   };
 
-  const handleSubmitCustomerOrder = (e: React.FormEvent) => {
+  const handleSubmitCustomerOrder = async (e: React.FormEvent) => {
     e.preventDefault();
     if (cart.length === 0) return;
     if (!orderName.trim() || !orderPhone.trim()) {
@@ -1442,7 +1465,7 @@ export function Layout({
     const codRemainingDue =
       effectiveMethod === 'Cash' ? Math.max(0, orderGrandTotal - codAdvanceAmount) : 0;
 
-    const createdOrder = placeCustomerOrder({
+    const orderResult = await placeCustomerOrderAsync({
       customerUid: customerProfile?.uid,
       customerAccountId: customerProfile?.uid,
       customerName: orderName.trim(),
@@ -1469,8 +1492,33 @@ export function Layout({
       deliveryCharge: cartDeliveryCharge,
       items: cart,
     });
+    if (!orderResult.ok) {
+      notify(orderResult.error, 'error');
+      return;
+    }
+    const createdOrder = orderResult.order;
+    void fetch('/api/orders/whatsapp-notify', {
+      method: 'POST',
+      keepalive: true,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        orderId: createdOrder.id,
+        orderNumber: createdOrder.orderNumber,
+        customerName: createdOrder.customerName,
+        customerPhone: createdOrder.customerPhone,
+        address: createdOrder.address,
+        paymentMethod: createdOrder.paymentMethod,
+        transactionId: createdOrder.transactionId,
+        productSummary: createdOrder.items
+          .map((it) => `${it.productName} × ${it.quantity}`)
+          .join(', '),
+        total: createdOrder.total,
+        status: 'Pending',
+      }),
+    }).catch(() => undefined);
+
     notify(
-      `ধন্যবাদ ${orderName.trim()}! অর্ডার #${createdOrder.orderNumber} (${formatBDT(createdOrder.total)}) গ্রহণ ও একাউন্ট লেজারে যুক্ত করা হয়েছে।`,
+      `ধন্যবাদ ${orderName.trim()}! অর্ডার #${createdOrder.orderNumber} (${formatBDT(createdOrder.total)}) সফলভাবে গ্রহণ করা হয়েছে।`,
       'success'
     );
     clearCart(true);
@@ -1920,14 +1968,58 @@ export function Layout({
               </div>
             )}
 
+            {/* Customer Order History Button (Storefront mode only — works for guests & logged-in customers) */}
+            {!(isAdminView && adminUnlocked) && (() => {
+              const cloudOwn = customerProfile
+                ? customerOrders.filter((o) => o.customerUid === customerProfile.uid)
+                : [];
+              const mergedCount =
+                cloudOwn.length > 0
+                  ? mergeLocalAndCloudMyOrders(getLocalMyOrders(), cloudOwn).length
+                  : localMyOrdersCount;
+              return (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCustomerAccountInitialTab('orders');
+                    setCustomerAccountOpen(true);
+                  }}
+                  className="inline-flex items-center gap-1.5 text-left px-2 py-1.5 rounded hover:bg-white/5 transition-colors cursor-pointer shrink-0 relative"
+                  aria-label="My Orders History"
+                  title="My Orders / অর্ডার হিস্ট্রি"
+                >
+                  <ClipboardList className="w-5 h-5 shrink-0 text-[#EF4A23]" />
+                  <div className="hidden sm:block leading-tight">
+                    <p className="text-[13px] font-semibold text-white">
+                      My Orders
+                      {mergedCount > 0 && (
+                        <span className="ml-1 inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded-full bg-[#EF4A23] text-white text-[10px] font-bold font-mono-num">
+                          {mergedCount}
+                        </span>
+                      )}
+                    </p>
+                    <p className="text-[11px] text-slate-400">অর্ডার হিস্ট্রি</p>
+                  </div>
+                  {mergedCount > 0 && (
+                    <span className="sm:hidden absolute -top-0.5 -right-0.5 min-w-[16px] h-[16px] px-1 rounded-full bg-[#EF4A23] text-white text-[9px] font-bold font-mono-num flex items-center justify-center">
+                      {mergedCount}
+                    </span>
+                  )}
+                </button>
+              );
+            })()}
+
             {/* Customer Account Login / Profile (Storefront mode only) */}
             {!(isAdminView && adminUnlocked) && (
               <button
                 type="button"
-                onClick={() => setCustomerAccountOpen(true)}
+                onClick={() => {
+                  setCustomerAccountInitialTab('account');
+                  setCustomerAccountOpen(true);
+                }}
                 className="inline-flex items-center gap-2 text-left px-1.5 py-1 rounded hover:bg-white/5 transition-colors cursor-pointer shrink-0"
                 aria-label="Customer Login and Account"
-                title="Customer Login / My Orders"
+                title="Customer Login / Account"
               >
                 <User className="w-5 h-5 shrink-0 text-[#EF4A23]" />
                 <div className="hidden sm:block leading-tight">
@@ -2769,10 +2861,11 @@ export function Layout({
         </div>
       )}
 
-      {/* 4. CUSTOMER LOGIN / ACCOUNT MODAL */}
+      {/* 4. CUSTOMER LOGIN / ACCOUNT & MY ORDERS MODAL */}
       <CustomerAccountModal
         open={customerAccountOpen}
         onClose={() => setCustomerAccountOpen(false)}
+        initialTab={customerAccountInitialTab}
       />
 
       {/* 5. OWNER PIN MODAL (and direct invited account login when ?account= link is used) */}
@@ -3888,7 +3981,10 @@ export function Layout({
 
           <button
             type="button"
-            onClick={() => setCustomerAccountOpen(true)}
+            onClick={() => {
+              setCustomerAccountInitialTab(localMyOrdersCount > 0 && !customerProfile ? 'orders' : 'account');
+              setCustomerAccountOpen(true);
+            }}
             className={`flex flex-col items-center justify-center gap-0.5 cursor-pointer ${
               customerAccountOpen || customerProfile
                 ? 'text-[#EF4A23] font-semibold'
@@ -3897,7 +3993,7 @@ export function Layout({
           >
             <User className="w-4 h-4" />
             <span className="truncate max-w-full px-1">
-              {customerFirstName || 'Account'}
+              {customerFirstName || (localMyOrdersCount > 0 ? `Orders (${localMyOrdersCount})` : 'Account')}
             </span>
           </button>
         </nav>

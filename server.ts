@@ -583,6 +583,14 @@ const orderNotifyIpWindow = new Map<string, { count: number; resetAt: number }>(
 
 function checkOrderNotifyRateLimit(ip: string): boolean {
   const now = Date.now();
+  if (orderNotifyIpWindow.size > 5000) {
+    for (const [key, entry] of orderNotifyIpWindow.entries()) {
+      if (entry.resetAt <= now) orderNotifyIpWindow.delete(key);
+    }
+    if (orderNotifyIpWindow.size > 5000) {
+      orderNotifyIpWindow.clear();
+    }
+  }
   const existing = orderNotifyIpWindow.get(ip);
   if (!existing || existing.resetAt <= now) {
     orderNotifyIpWindow.set(ip, { count: 1, resetAt: now + 60_000 });
@@ -1012,7 +1020,18 @@ function injectOpenGraphHead(
 async function startServer() {
   const app = express();
   const httpServer = http.createServer(app);
+  app.disable('x-powered-by');
   app.set('trust proxy', true);
+  app.use((req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader('Permissions-Policy', 'camera=(self), microphone=(), geolocation=(), payment=()');
+    res.setHeader('X-DNS-Prefetch-Control', 'off');
+    if (req.secure || req.headers['x-forwarded-proto'] === 'https') {
+      res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+    }
+    next();
+  });
 
   const jsonBody = express.json({ limit: '128kb' });
   const syncJsonBody = express.json({ limit: '12mb' });
@@ -2618,6 +2637,156 @@ async function startServer() {
     );
   });
 
+  function getWhatsAppAlertPublicStatus() {
+    const secrets = getSocialChannelRuntimeSecrets();
+    const configured = Boolean(secrets.whatsappAccessToken && secrets.whatsappPhoneNumberId);
+    const ownerAlertPhone = (secrets.links.whatsappNumber || '').trim();
+    return {
+      ok: true,
+      configured,
+      enabled: configured && Boolean(secrets.whatsappAlertsEnabled),
+      source: secrets.whatsappSource,
+      phoneNumberIdMasked: maskSecretValue(secrets.whatsappPhoneNumberId, 4),
+      hasAccessToken: Boolean(secrets.whatsappAccessToken),
+      ownerAlertPhone,
+      updatedAt: secrets.updatedAt,
+    };
+  }
+
+  // Settings-permitted Admin/Owner: Read masked WhatsApp alert status (never returns raw access token)
+  app.get('/api/admin/whatsapp/status', async (req, res) => {
+    const authRes = await verifyOwnerOrTabStaff(req, 'settings');
+    if (!authRes.ok) {
+      res.status(authRes.status).json({ ok: false, error: authRes.error });
+      return;
+    }
+    res.json(getWhatsAppAlertPublicStatus());
+  });
+
+  // Settings-permitted Admin/Owner: Save or update WhatsApp alert number & Cloud API credentials securely on the server
+  app.post('/api/admin/whatsapp/config', jsonBody, async (req, res) => {
+    const authRes = await verifyOwnerOrTabStaff(req, 'settings');
+    if (!authRes.ok) {
+      res.status(authRes.status).json({ ok: false, error: authRes.error });
+      return;
+    }
+
+    const body = (req.body ?? {}) as {
+      ownerAlertPhone?: unknown;
+      phoneNumberId?: unknown;
+      accessToken?: unknown;
+      enabled?: unknown;
+      clear?: unknown;
+    };
+
+    if (body.clear === true) {
+      saveSocialChannelConfig({ clearWhatsappApi: true, whatsappAlertsEnabled: false });
+      res.json(getWhatsAppAlertPublicStatus());
+      return;
+    }
+
+    const rawPhone =
+      typeof body.ownerAlertPhone === 'string' ? body.ownerAlertPhone.trim() : undefined;
+    if (rawPhone !== undefined && rawPhone.length > 0 && !normalizeBdPhoneDigits(rawPhone)) {
+      res.status(400).json({
+        ok: false,
+        error: 'Please enter a valid WhatsApp phone number (e.g., 01711-000000).',
+      });
+      return;
+    }
+
+    saveSocialChannelConfig({
+      ...(rawPhone !== undefined ? { links: { whatsappNumber: rawPhone } } : {}),
+      ...(typeof body.phoneNumberId === 'string' && body.phoneNumberId.trim()
+        ? { whatsappPhoneNumberId: body.phoneNumberId.trim() }
+        : {}),
+      ...(typeof body.accessToken === 'string' && body.accessToken.trim()
+        ? { whatsappAccessToken: body.accessToken.trim() }
+        : {}),
+      whatsappAlertsEnabled: body.enabled !== false,
+    });
+    res.json(getWhatsAppAlertPublicStatus());
+  });
+
+  // Settings-permitted Admin/Owner: Send a WhatsApp test alert (uses Cloud API if configured, else returns wa.me test link)
+  app.post('/api/admin/whatsapp/test', jsonBody, async (req, res) => {
+    const authRes = await verifyOwnerOrTabStaff(req, 'settings');
+    if (!authRes.ok) {
+      res.status(authRes.status).json({ ok: false, error: authRes.error });
+      return;
+    }
+
+    const body = (req.body ?? {}) as {
+      ownerAlertPhone?: unknown;
+      phoneNumberId?: unknown;
+      accessToken?: unknown;
+    };
+
+    const currentSecrets = getSocialChannelRuntimeSecrets();
+    const rawPhone =
+      typeof body.ownerAlertPhone === 'string' && body.ownerAlertPhone.trim()
+        ? body.ownerAlertPhone.trim()
+        : (currentSecrets.links.whatsappNumber || '').trim();
+    const phoneDigits = normalizeBdPhoneDigits(rawPhone);
+    if (!phoneDigits) {
+      res.status(400).json({
+        ok: false,
+        error: 'Enter a valid WhatsApp phone number first (e.g., 01711-000000).',
+      });
+      return;
+    }
+
+    const providedPhoneId =
+      typeof body.phoneNumberId === 'string' && body.phoneNumberId.trim()
+        ? body.phoneNumberId.trim()
+        : '';
+    const providedToken =
+      typeof body.accessToken === 'string' && body.accessToken.trim()
+        ? body.accessToken.trim()
+        : '';
+    if (providedPhoneId || providedToken || rawPhone) {
+      saveSocialChannelConfig({
+        links: { whatsappNumber: rawPhone },
+        ...(providedPhoneId ? { whatsappPhoneNumberId: providedPhoneId } : {}),
+        ...(providedToken ? { whatsappAccessToken: providedToken } : {}),
+        whatsappAlertsEnabled: true,
+      });
+    }
+
+    const { shopName } = await fetchShopMetadata();
+    const testText = [
+      `✅ Test Order Alert — ${shopName}`,
+      `Your WhatsApp alert number is connected! New website orders will be ready to review here.`,
+      `Time: ${new Date().toLocaleString('en-US')}`,
+    ].join('\n');
+    const whatsappUrl = `https://wa.me/${phoneDigits}?text=${encodeURIComponent(testText)}`;
+
+    const waResult = await dispatchOrderWhatsAppMessage(phoneDigits, testText);
+    if (!waResult.configured) {
+      res.json({
+        ok: true,
+        sentViaApi: false,
+        whatsappUrl,
+        status: getWhatsAppAlertPublicStatus(),
+      });
+      return;
+    }
+    if (!waResult.ok) {
+      res.status(502).json({
+        ok: false,
+        error: waResult.error || 'Failed to send WhatsApp test message.',
+        whatsappUrl,
+      });
+      return;
+    }
+    res.json({
+      ok: true,
+      sentViaApi: true,
+      whatsappUrl,
+      status: getWhatsAppAlertPublicStatus(),
+    });
+  });
+
   // Settings-permitted Admin/Owner: Read masked Telegram configuration status (never returns raw token)
   app.get('/api/admin/telegram/status', async (req, res) => {
     const authRes = await verifyOwnerOrTabStaff(req, 'settings');
@@ -3393,53 +3562,6 @@ async function startServer() {
     res.json({ ok: true, sent: true });
   });
 
-  app.post('/api/orders/sms-notify', jsonBody, async (req, res) => {
-    const clientIp = req.ip || 'unknown';
-    if (!checkOrderNotifyRateLimit(clientIp)) {
-      res.status(429).json({ ok: false, error: 'Too many requests.' });
-      return;
-    }
-    const body = (req.body ?? {}) as {
-      orderNumber?: unknown;
-      customerName?: unknown;
-      customerPhone?: unknown;
-      total?: unknown;
-      estimatedDelivery?: unknown;
-    };
-    const rawPhone = typeof body.customerPhone === 'string' ? body.customerPhone.trim() : '';
-    const phoneDigits = normalizeBdPhoneDigits(rawPhone);
-    if (!phoneDigits) {
-      res.status(400).json({ ok: false, error: 'Valid customer phone number is required.' });
-      return;
-    }
-    const orderNumber =
-      typeof body.orderNumber === 'string' && body.orderNumber.trim()
-        ? body.orderNumber.trim().slice(0, 64)
-        : 'NEW-ORDER';
-    const customerName =
-      typeof body.customerName === 'string' && body.customerName.trim()
-        ? body.customerName.trim().slice(0, 80)
-        : 'Customer';
-    const total = Number(body.total);
-    const totalText = Number.isFinite(total) && total > 0 ? ` Total: BDT ${Math.round(total).toLocaleString('en-US')}.` : '';
-    const etaText =
-      typeof body.estimatedDelivery === 'string' && body.estimatedDelivery.trim()
-        ? ` Est. delivery: ${body.estimatedDelivery.trim().slice(0, 60)}.`
-        : '';
-    const message = `Hi ${customerName}, your order ${orderNumber} at Best Laptop BD is confirmed.${totalText}${etaText} Thank you!`;
-
-    const result = await dispatchOrderOtpSms(phoneDigits, message);
-    if (!result.configured) {
-      res.json({ ok: true, skipped: true, reason: 'SMS gateway not configured.' });
-      return;
-    }
-    if (!result.ok) {
-      res.status(502).json({ ok: false, error: result.error });
-      return;
-    }
-    res.json({ ok: true, sent: true });
-  });
-
   app.post('/api/orders/whatsapp-notify', jsonBody, async (req, res) => {
     const clientIp = req.ip || 'unknown';
     if (!checkOrderNotifyRateLimit(clientIp)) {
@@ -3502,14 +3624,6 @@ async function startServer() {
       typeof body.courierName === 'string' && body.courierName.trim()
         ? body.courierName.trim().slice(0, 120)
         : undefined;
-    const rawTrackingUrl =
-      typeof (body as { trackingUrl?: unknown }).trackingUrl === 'string'
-        ? (body as { trackingUrl: string }).trackingUrl.trim()
-        : '';
-    const trackingUrl = /^https?:\/\/[^\s"'<>]+$/i.test(rawTrackingUrl)
-      ? rawTrackingUrl.slice(0, 300)
-      : `${getRequestOrigin(req)}/?track=${encodeURIComponent(orderNumber)}`;
-
     const { shopName } = await fetchShopMetadata();
     const message = buildServerOrderWhatsAppMessage({
       shopName,
@@ -3519,7 +3633,6 @@ async function startServer() {
       total,
       status,
       courierName,
-      trackingUrl,
     });
     const whatsappUrl = `https://wa.me/${phoneDigits}?text=${encodeURIComponent(message)}`;
     const waResult = await dispatchOrderWhatsAppMessage(phoneDigits, message);
@@ -4491,6 +4604,23 @@ async function startServer() {
     res.json({ ok: true, tracking });
   });
 
+  const extractClientIp = (req: express.Request): string | undefined => {
+    const fwd = req.headers['x-forwarded-for'];
+    const raw =
+      typeof fwd === 'string' && fwd.trim()
+        ? fwd.split(',')[0].trim()
+        : Array.isArray(fwd) && fwd[0]
+        ? String(fwd[0]).split(',')[0].trim()
+        : req.ip || req.socket?.remoteAddress || '';
+    const cleaned = raw.toLowerCase().startsWith('::ffff:') ? raw.slice(7).trim() : raw.trim();
+    return /^[0-9a-fA-F.:]{3,64}$/.test(cleaned) ? cleaned : undefined;
+  };
+
+  app.get('/api/client-ip', (req, res) => {
+    const ip = extractClientIp(req);
+    res.json({ ok: true, ip: ip || null });
+  });
+
   // Public checkout mirror: stores website order safely in server mirror so active Staff sessions receive live orders
   app.post('/api/orders/mirror', jsonBody, (req, res) => {
     const clientIp = req.ip || 'unknown';
@@ -4509,6 +4639,15 @@ async function startServer() {
       res.status(400).json({ ok: false, error: 'Invalid order mirror payload.' });
       return;
     }
+    const serverIp = extractClientIp(req);
+    const bodyIp =
+      typeof body.customerIp === 'string' && /^[0-9a-fA-F.:]{3,64}$/.test(body.customerIp.trim())
+        ? body.customerIp.trim()
+        : undefined;
+    const resolvedCustomerIp =
+      serverIp && serverIp !== '127.0.0.1' && serverIp !== '::1'
+        ? serverIp
+        : bodyIp || serverIp;
     const nowIso = new Date().toISOString();
     const safeOrder: CustomerOrder = {
       id,
@@ -4521,6 +4660,7 @@ async function startServer() {
       ...(typeof body.address === 'string' && body.address.trim()
         ? { address: body.address.trim().slice(0, 500) }
         : {}),
+      ...(resolvedCustomerIp ? { customerIp: resolvedCustomerIp } : {}),
       ...(typeof body.paymentMethod === 'string' &&
       ['Cash', 'bKash', 'Nagad', 'Rocket', 'Card', 'Due'].includes(body.paymentMethod)
         ? { paymentMethod: body.paymentMethod as PaymentType }
@@ -4552,6 +4692,7 @@ async function startServer() {
         ? { notes: body.notes.trim().slice(0, 1000) }
         : {}),
       items: rawItems
+        .slice(0, 50)
         .filter((x): x is Record<string, unknown> => Boolean(x && typeof x === 'object'))
         .map((it) => {
           const qty = Math.max(1, Math.floor(Number(it.quantity) || 1));

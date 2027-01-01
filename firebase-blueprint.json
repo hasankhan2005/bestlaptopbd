@@ -90,6 +90,7 @@
         "customerPhone": { "type": "string", "maxLength": 40 },
         "customerEmail": { "type": "string", "maxLength": 200 },
         "address": { "type": "string", "maxLength": 500 },
+        "customerIp": { "type": "string", "maxLength": 64, "pattern": "^[0-9a-fA-F.:]+$" },
         "paymentMethod": { "type": "string", "enum": ["Cash", "bKash", "Nagad", "Rocket", "Card", "Due"] },
         "paymentStatus": { "type": "string", "enum": ["Pending", "Verified", "Rejected"] },
         "paymentAmount": { "type": "number" },

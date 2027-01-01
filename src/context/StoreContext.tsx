@@ -57,6 +57,14 @@ import {
   stripUndefinedDeep,
 } from '../firebase';
 import {
+  saveLocalMyOrder,
+  updateLocalMyOrderStatus,
+} from '../utils/myOrdersHistory';
+import {
+  resolveCustomerPublicIp,
+  sanitizeIpAddress,
+} from '../utils/clientIp';
+import {
   AdminRole,
   AuditActor,
   BrandItem,
@@ -133,6 +141,7 @@ const BACKUP_REMINDER_DISMISSED_KEY = 'best_laptop_bd_backup_reminder_dismissed'
 const ORDER_NOTIF_READ_KEY = 'best_laptop_bd_read_order_notifs_v1';
 const ORDER_SOUND_ENABLED_KEY = 'best_laptop_bd_order_sound_enabled';
 const ADMIN_UNLOCK_STORAGE_KEY = 'best_laptop_bd_admin_unlocked';
+const ADMIN_LOCKED_STORAGE_KEY = 'best_laptop_bd_admin_explicit_lock';
 const CONFIG_TOUCH_STORAGE_KEY = 'best_laptop_bd_config_touch_v1';
 const PROD_TOUCH_STORAGE_KEY = 'best_laptop_bd_prod_touch_v1';
 const CART_STORAGE_KEY = 'best_laptop_bd_cart_v1';
@@ -421,6 +430,7 @@ export interface PlaceCustomerOrderInput {
   customerPhone: string;
   customerEmail?: string;
   address?: string;
+  customerIp?: string;
   paymentMethod?: PaymentType;
   transactionId?: string;
   senderPhone?: string;
@@ -530,6 +540,12 @@ interface StoreContextValue {
   dismissRestockedNotification: () => void;
   createSale: (input: CreateSaleInput) => { ok: true; sale: Sale } | { ok: false; error: string };
   placeCustomerOrder: (input: PlaceCustomerOrderInput) => CustomerOrder;
+  placeCustomerOrderAsync: (
+    input: PlaceCustomerOrderInput
+  ) => Promise<
+    | { ok: true; order: CustomerOrder; firestoreSaved: boolean; mirrorSaved: boolean }
+    | { ok: false; error: string }
+  >;
   updateOrderStatus: (
     orderId: string,
     status: OrderStatus,
@@ -1590,6 +1606,7 @@ function buildFirestoreOrderSyncPayload(
     customerPhone: validPhone.slice(0, 40),
     customerEmail: order.customerEmail?.trim() ? order.customerEmail.trim().slice(0, 200) : undefined,
     address: order.address?.trim() ? order.address.trim().slice(0, 500) : undefined,
+    customerIp: sanitizeIpAddress(order.customerIp),
     paymentMethod: order.paymentMethod || 'Cash',
     paymentStatus: order.paymentStatus || 'Pending',
     paymentAmount:
@@ -3012,6 +3029,11 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const ownerPinLock = useCallback(() => {
+    try {
+      sessionStorage.setItem(ADMIN_LOCKED_STORAGE_KEY, '1');
+    } catch {
+      // ignore storage errors
+    }
     clearLocalOwnerPinState();
     ownerHydratedRef.current = false;
     void fetch('/api/auth/logout', {
@@ -3140,6 +3162,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           ownerSessionUnlockedRef.current = true;
           setOwnerSessionUnlocked(true);
           try {
+            sessionStorage.removeItem(ADMIN_LOCKED_STORAGE_KEY);
             sessionStorage.setItem(ADMIN_UNLOCK_STORAGE_KEY, '1');
           } catch {
             // ignore storage errors
@@ -3233,6 +3256,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         setOwnerSessionUnlocked(true);
         ownerHydratedRef.current = true;
         try {
+          sessionStorage.removeItem(ADMIN_LOCKED_STORAGE_KEY);
           sessionStorage.setItem(ADMIN_UNLOCK_STORAGE_KEY, '1');
         } catch {
           // ignore storage errors
@@ -3267,6 +3291,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     setOwnerSessionUnlocked(true);
     ownerHydratedRef.current = true;
     try {
+      sessionStorage.removeItem(ADMIN_LOCKED_STORAGE_KEY);
       sessionStorage.setItem(ADMIN_UNLOCK_STORAGE_KEY, '1');
     } catch {
       // ignore storage errors
@@ -3321,6 +3346,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           ownerSessionUnlockedRef.current = true;
           setOwnerSessionUnlocked(true);
           try {
+            sessionStorage.removeItem(ADMIN_LOCKED_STORAGE_KEY);
             sessionStorage.setItem(ADMIN_UNLOCK_STORAGE_KEY, '1');
           } catch {
             // ignore storage errors
@@ -3617,7 +3643,6 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       const prevUid = prevFirebaseUidRef.current;
       prevFirebaseUidRef.current = user?.uid ?? null;
       setFirebaseUser(user);
-      setAuthReady(true);
       if (!user) {
         setCustomerProfile(null);
         setCustomerProfileLoading(false);
@@ -3642,7 +3667,64 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           }));
           setRestockedNotification(null);
         }
+      } else if (
+        !staffUserRef.current &&
+        !ownerSessionUnlockedRef.current &&
+        user.emailVerified &&
+        isEmailAllowedAdmin(user.email)
+      ) {
+        // Restore verified Firebase Owner Admin unlock in the same batch as authReady
+        let explicitlyLocked = false;
+        let wasUnlocked = false;
+        try {
+          explicitlyLocked = sessionStorage.getItem(ADMIN_LOCKED_STORAGE_KEY) === '1';
+          wasUnlocked = sessionStorage.getItem(ADMIN_UNLOCK_STORAGE_KEY) === '1';
+        } catch {
+          explicitlyLocked = false;
+          wasUnlocked = false;
+        }
+        if (!explicitlyLocked) {
+          const basePrefix = (import.meta.env.BASE_URL || '/').replace(/\/+$/, '').toLowerCase();
+          const rawPath =
+            typeof window !== 'undefined'
+              ? (window.location.pathname.replace(/\/+$/, '') || '/').toLowerCase()
+              : '/';
+          const cleanPath =
+            basePrefix && (rawPath === basePrefix || rawPath.startsWith(`${basePrefix}/`))
+              ? rawPath.slice(basePrefix.length) || '/'
+              : rawPath;
+          const searchTab =
+            typeof window !== 'undefined'
+              ? new URLSearchParams(window.location.search).get('tab')?.trim().toLowerCase() || ''
+              : '';
+          const nonAdminTabs = new Set([
+            'storefront',
+            'category-page',
+            'product-detail',
+            'servicing-center',
+            'cart',
+            'checkout',
+          ]);
+          const onAdminRoute =
+            cleanPath === '/adminpanel' ||
+            cleanPath === '/admin' ||
+            cleanPath.startsWith('/adminpanel/') ||
+            cleanPath.startsWith('/admin/') ||
+            Boolean(searchTab && !nonAdminTabs.has(searchTab));
+
+          if (wasUnlocked || onAdminRoute) {
+            ownerSessionUnlockedRef.current = true;
+            setOwnerSessionUnlocked(true);
+            ownerHydratedRef.current = true;
+            try {
+              sessionStorage.setItem(ADMIN_UNLOCK_STORAGE_KEY, '1');
+            } catch {
+              // ignore storage errors
+            }
+          }
+        }
       }
+      setAuthReady(true);
     });
     return () => unsub();
   }, []);
@@ -3733,6 +3815,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
               products: normalizeProducts(merged),
             };
           });
+          setCloudSynced(true);
+        } else if (!snap.metadata.fromCache) {
           setCloudSynced(true);
         }
       },
@@ -4240,6 +4324,9 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     const unsubOrders = onSnapshot(
       collection(db, 'orders'),
       (snap) => {
+        if (!snap.metadata.fromCache || !snap.empty) {
+          setCloudSynced(true);
+        }
         const list: CustomerOrder[] = snap.docs.map((d) => {
           const data = d.data() as Record<string, unknown>;
           return {
@@ -4293,7 +4380,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         });
       },
       (err) => {
-        handleFirestoreError(err, OperationType.LIST, 'orders');
+        console.error('Firestore orders listener error:', err);
+        notify('অর্ডার সিঙ্ক করতে সাময়িক সমস্যা হচ্ছে। ইন্টারনেট সংযোগ চেক করুন।', 'error');
       }
     );
 
@@ -4346,7 +4434,9 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           return { ...prev, sales: merged };
         });
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'sales')
+      (err) => {
+        console.error('Firestore sales listener error:', err);
+      }
     );
 
     const unsubCustomers = onSnapshot(
@@ -4368,7 +4458,9 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           return { ...prev, customers: merged };
         });
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'customers')
+      (err) => {
+        console.error('Firestore customers listener error:', err);
+      }
     );
 
     const unsubDue = onSnapshot(
@@ -4387,7 +4479,9 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           return { ...prev, duePayments: merged };
         });
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'duePayments')
+      (err) => {
+        console.error('Firestore duePayments listener error:', err);
+      }
     );
 
     const unsubPurchases = onSnapshot(
@@ -4406,7 +4500,9 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           return { ...prev, purchases: merged };
         });
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'purchases')
+      (err) => {
+        console.error('Firestore purchases listener error:', err);
+      }
     );
 
     const unsubSuppliers = onSnapshot(
@@ -4430,7 +4526,9 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           return { ...prev, suppliers: merged };
         });
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'suppliers')
+      (err) => {
+        console.error('Firestore suppliers listener error:', err);
+      }
     );
 
     const unsubSupplierPayments = onSnapshot(
@@ -4452,7 +4550,9 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           return { ...prev, supplierPayments: merged };
         });
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'supplierPayments')
+      (err) => {
+        console.error('Firestore supplierPayments listener error:', err);
+      }
     );
 
     const unsubStockRequests = onSnapshot(
@@ -4479,7 +4579,9 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           return { ...prev, stockRequests: merged };
         });
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'stockRequests')
+      (err) => {
+        console.error('Firestore stockRequests listener error:', err);
+      }
     );
 
     const unsubExpenses = onSnapshot(
@@ -4503,7 +4605,9 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           return { ...prev, expenses: merged };
         });
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'expenses')
+      (err) => {
+        console.error('Firestore expenses listener error:', err);
+      }
     );
 
     const unsubAdminCfg = onSnapshot(
@@ -5362,13 +5466,20 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           };
         });
         list.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
+        for (const ord of list) {
+          updateLocalMyOrderStatus(ord.orderNumber, ord.status, {
+            courierName: ord.courierName,
+            processedAt: ord.processedAt,
+            deliveredAt: ord.deliveredAt,
+          });
+        }
         setState((prev) => ({
           ...prev,
           customerOrders: list,
         }));
       },
       (err) => {
-        handleFirestoreError(err, OperationType.LIST, `orders?customerUid=${uid}`);
+        console.error('Firestore customer orders listener error:', err);
       }
     );
 
@@ -5549,8 +5660,14 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     autoSeededRef.current = false;
     firebasePulledRef.current = false;
     ownerHydratedRef.current = false;
+    setCloudSynced(false);
     clearLocalStaffState();
     clearLocalOwnerPinState();
+    try {
+      sessionStorage.removeItem(ADMIN_LOCKED_STORAGE_KEY);
+    } catch {
+      // ignore storage errors
+    }
     void fetch('/api/auth/logout', {
       method: 'POST',
       credentials: 'include',
@@ -9601,45 +9718,57 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   );
 
   // --- Orders (Customer Create + Admin Update/Deliver) ---
-  const placeCustomerOrder = useCallback(
-    (input: PlaceCustomerOrderInput): CustomerOrder => {
+  const prepareCustomerOrder = useCallback(
+    (input: PlaceCustomerOrderInput) => {
+      const safeNum = (val: unknown, fallback = 0): number => {
+        const n = Number(val);
+        return Number.isFinite(n) && n >= 0 ? Math.round(n) : fallback;
+      };
       const now = new Date().toISOString();
       const orderId = sanitizeDocId(generateId('ord'));
       const preDeductedMap = new Map<string, number>();
       const curProducts = productsRef.current;
+      const curOrders = customerOrdersRef.current;
+      const curCustomers = customersRef.current;
 
       const items: CustomerOrderItem[] = [];
       for (const it of input.items) {
+        const rawQty = Math.max(1, Math.floor(Number(it.quantity) || 1));
+        const safeUnit = safeNum(it.unitPrice, 0);
         if (it.comboItems && it.comboItems.length > 0) {
-          const comboQty = Math.max(1, Math.floor(it.quantity));
-          const comboTotal = Math.max(0, Math.round(it.unitPrice * comboQty));
+          const comboQty = rawQty;
+          const comboTotal = safeNum(safeUnit * comboQty, 0);
           const regPerCombo = it.comboItems.reduce(
-            (s, c) => s + Math.max(0, c.regularUnitPrice) * Math.max(1, c.quantity),
+            (s, c) => s + safeNum(c.regularUnitPrice, 0) * Math.max(1, Math.floor(Number(c.quantity) || 1)),
             0
           );
           let allocated = 0;
           it.comboItems.forEach((ci, idx) => {
-            const qty = Math.max(1, Math.floor(ci.quantity)) * comboQty;
+            const qty = Math.max(1, Math.floor(Number(ci.quantity) || 1)) * comboQty;
             const prod = curProducts.find((p) => p.id === ci.productId);
             const isLast = idx === it.comboItems!.length - 1;
+            const regUnit = safeNum(ci.regularUnitPrice, 0) * Math.max(1, Math.floor(Number(ci.quantity) || 1));
             let unitPrice =
-              regPerCombo > 0
-                ? Math.round((comboTotal * (ci.regularUnitPrice * ci.quantity)) / (regPerCombo * qty))
-                : Math.round(comboTotal / qty);
+              regPerCombo > 0 && qty > 0
+                ? Math.round((comboTotal * regUnit) / (regPerCombo * qty))
+                : qty > 0
+                ? Math.round(comboTotal / qty)
+                : 0;
+            if (!Number.isFinite(unitPrice) || unitPrice < 0) unitPrice = 0;
             if (isLast) {
               const remainder = Math.max(0, comboTotal - allocated);
-              unitPrice = Math.round(remainder / qty);
+              unitPrice = qty > 0 ? Math.round(remainder / qty) : 0;
             } else {
               allocated += unitPrice * qty;
             }
-            const lineTotal = unitPrice * qty;
+            const lineTotal = safeNum(unitPrice * qty, 0);
             items.push({
-              productId: ci.productId,
-              productName: prod?.name || ci.productName,
-              brand: prod?.brand || ci.brand,
+              productId: String(ci.productId || 'prod').slice(0, 128),
+              productName: String(prod?.name || ci.productName || 'Product').slice(0, 240),
+              brand: String(prod?.brand || ci.brand || 'Brand').slice(0, 120),
               quantity: qty,
               unitPrice,
-              buyingPrice: prod?.buyingPrice ?? Math.round(unitPrice * 0.85),
+              buyingPrice: safeNum(prod?.buyingPrice, Math.round(unitPrice * 0.85)),
               lineTotal,
             });
             if (it.stockDeductedOnCart) {
@@ -9655,20 +9784,22 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         } else {
           const prod = curProducts.find((p) => p.id === it.productId);
           items.push({
-            productId: it.productId,
-            productName: prod?.name || 'Product',
-            brand: prod?.brand || 'Brand',
-            quantity: it.quantity,
-            unitPrice: it.unitPrice,
-            buyingPrice: prod?.buyingPrice ?? Math.round(it.unitPrice * 0.85),
-            lineTotal: it.unitPrice * it.quantity,
+            productId: String(it.productId || 'prod').slice(0, 128),
+            productName: String(prod?.name || 'Product').slice(0, 240),
+            brand: String(prod?.brand || 'Brand').slice(0, 120),
+            quantity: rawQty,
+            unitPrice: safeUnit,
+            buyingPrice: safeNum(prod?.buyingPrice, Math.round(safeUnit * 0.85)),
+            lineTotal: safeNum(safeUnit * rawQty, 0),
           });
         }
       }
 
+      const cappedItems = items.slice(0, 50);
+
       // Compute remaining quantities not yet deducted during combo cart add and deduct immediately!
       const totalOrderedByProd = new Map<string, number>();
-      for (const item of items) {
+      for (const item of cappedItems) {
         totalOrderedByProd.set(
           item.productId,
           (totalOrderedByProd.get(item.productId) ?? 0) + item.quantity
@@ -9702,49 +9833,55 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       });
       productsRef.current = nextProductsList;
 
-      const subtotal = items.reduce((s, i) => s + i.lineTotal, 0);
-      const discount = Math.min(subtotal, Math.max(0, Math.round(input.discount ?? 0)));
-      const deliveryCharge = Math.max(
-        0,
-        Math.round(input.deliveryCharge ?? settingsRef.current.defaultDeliveryCharge ?? 0)
+      const subtotal = cappedItems.reduce((s, i) => s + safeNum(i.lineTotal, 0), 0);
+      const discount = Math.min(subtotal, safeNum(input.discount, 0));
+      const deliveryCharge = safeNum(
+        input.deliveryCharge ?? settingsRef.current.defaultDeliveryCharge,
+        0
       );
       const total = Math.max(0, subtotal - discount + deliveryCharge);
-      const resolvedPaymentMethod: PaymentType = input.paymentMethod || 'Cash';
+      const allowedPayments: PaymentType[] = ['Cash', 'bKash', 'Nagad', 'Rocket', 'Card', 'Due'];
+      const resolvedPaymentMethod: PaymentType =
+        input.paymentMethod && allowedPayments.includes(input.paymentMethod)
+          ? input.paymentMethod
+          : 'Cash';
       const resolvedAdvance =
-        typeof input.advanceAmount === 'number' && input.advanceAmount > 0
+        typeof input.advanceAmount === 'number' && Number.isFinite(input.advanceAmount) && input.advanceAmount > 0
           ? Math.min(total, Math.round(input.advanceAmount))
           : 0;
       const resolvedPaymentAmount =
-        typeof input.paymentAmount === 'number' && input.paymentAmount >= 0
+        typeof input.paymentAmount === 'number' && Number.isFinite(input.paymentAmount) && input.paymentAmount >= 0
           ? Math.min(total, Math.round(input.paymentAmount))
           : resolvedPaymentMethod === 'Cash' && resolvedAdvance > 0
           ? resolvedAdvance
           : total;
       const resolvedRemainingDue =
-        typeof input.remainingDue === 'number' && input.remainingDue >= 0
+        typeof input.remainingDue === 'number' && Number.isFinite(input.remainingDue) && input.remainingDue >= 0
           ? Math.min(total, Math.round(input.remainingDue))
           : resolvedPaymentMethod === 'Cash'
           ? Math.max(0, total - resolvedAdvance)
           : 0;
-      const currentCount = customerOrdersRef.current.length;
+      const currentCount = curOrders.length;
       const resolvedUid = auth.currentUser ? sanitizeDocId(auth.currentUser.uid) : undefined;
       const orderNumber = isFirebaseAdminRef.current
         ? `ORD-${String(currentCount + 1).padStart(4, '0')}`
         : `ORD-${Date.now().toString().slice(-6)}`;
+      const cleanName = (input.customerName.trim() || 'Customer').slice(0, 160);
       const rawPhone = input.customerPhone.trim();
-      const validPhone = rawPhone.length >= 6 ? rawPhone : (rawPhone || '0100000000').padEnd(6, '0');
+      const validPhone = (rawPhone.length >= 6 ? rawPhone : (rawPhone || '0100000000').padEnd(6, '0')).slice(0, 40);
       const newOrder: CustomerOrder = {
         id: orderId,
         orderNumber,
         customerUid: resolvedUid,
-        customerAccountId: resolvedUid ?? input.customerAccountId,
-        customerName: input.customerName.trim() || 'Customer',
-        customerPhone: rawPhone || validPhone,
-        customerEmail: input.customerEmail?.trim() || undefined,
-        address: input.address?.trim() || undefined,
+        customerAccountId: resolvedUid ?? input.customerAccountId?.slice(0, 128),
+        customerName: cleanName,
+        customerPhone: validPhone,
+        customerEmail: input.customerEmail?.trim().slice(0, 200) || undefined,
+        address: input.address?.trim().slice(0, 500) || undefined,
+        customerIp: sanitizeIpAddress(input.customerIp),
         paymentMethod: resolvedPaymentMethod,
-        transactionId: input.transactionId?.trim() || undefined,
-        senderPhone: input.senderPhone?.trim() || undefined,
+        transactionId: input.transactionId?.trim().slice(0, 120) || undefined,
+        senderPhone: input.senderPhone?.trim().slice(0, 40) || undefined,
         paymentStatus: 'Pending',
         paymentAmount: resolvedPaymentAmount,
         ...(resolvedAdvance > 0 ? { advanceAmount: resolvedAdvance } : {}),
@@ -9753,10 +9890,10 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           : {}),
         isPaid: false,
         stockDeducted: true,
-        couponCode: input.couponCode?.trim() || undefined,
+        couponCode: input.couponCode?.trim().slice(0, 64) || undefined,
         discount: discount > 0 ? discount : undefined,
-        notes: input.notes?.trim() || undefined,
-        items,
+        notes: input.notes?.trim().slice(0, 1000) || undefined,
+        items: cappedItems,
         subtotal,
         deliveryCharge,
         total,
@@ -9764,15 +9901,15 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         date: now,
         createdBy: {
           ...(resolvedUid ? { uid: resolvedUid } : {}),
-          name: input.customerName.trim() || 'Customer',
+          name: cleanName,
           role: 'customer',
-          phone: rawPhone || validPhone,
+          phone: validPhone,
           at: now,
         },
       };
 
-      const normalizedPhone = rawPhone.replace(/\D/g, '');
-      let nextCustomersList = customersRef.current;
+      const normalizedPhone = validPhone.replace(/\D/g, '');
+      let nextCustomersList = curCustomers;
       if (isFirebaseAdminRef.current && normalizedPhone.length >= 6) {
         const match = nextCustomersList.find(
           (c) => c.phone.replace(/\D/g, '') === normalizedPhone
@@ -9782,7 +9919,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
             c.id === match.id
               ? {
                   ...c,
-                  name: input.customerName.trim() || c.name,
+                  name: cleanName || c.name,
                   address: input.address?.trim() || c.address,
                   updatedAt: now,
                 }
@@ -9792,8 +9929,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           nextCustomersList = [
             {
               id: generateId('cust'),
-              name: input.customerName.trim() || 'Online Customer',
-              phone: rawPhone || validPhone,
+              name: cleanName || 'Online Customer',
+              phone: validPhone,
               address: input.address?.trim() || undefined,
               totalPurchases: 0,
               totalDue: 0,
@@ -9806,7 +9943,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         customersRef.current = nextCustomersList;
       }
 
-      const nextOrdersList = [newOrder, ...customerOrdersRef.current];
+      const nextOrdersList = [newOrder, ...curOrders];
       customerOrdersRef.current = nextOrdersList;
 
       setState((prev) => ({
@@ -9824,33 +9961,17 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         customerOrders: [newOrder, ...(prev.customerOrders ?? [])],
       }));
 
-      // Prevent duplicate alert from same-tab echo, and alert immediately if admin/staff active in this tab
-      seenOrderIdsRef.current.add(orderId);
-      if (isFirebaseAdminRef.current || ownerSessionUnlockedRef.current || Boolean(staffUserRef.current)) {
-        triggerNewOrderAlertRef.current(newOrder);
-      }
-
-      // Broadcast instant order event to any open Admin / Staff tabs in the browser
-      if (typeof BroadcastChannel !== 'undefined') {
-        try {
-          const ch = new BroadcastChannel('best_laptop_bd_sync');
-          ch.postMessage({ sender: tabIdRef.current, type: 'new-order', order: newOrder });
-          ch.close();
-        } catch {
-          // ignore BroadcastChannel errors
-        }
-      }
-
-      // Persist Pending order to Firestore (strictly bound to customerUid when signed in)
+      // Strictly matches firestore.rules isValidOrder + allow create constraints
       const firestoreOrderPayload = stripUndefinedDeep({
         id: orderId,
         orderNumber: newOrder.orderNumber,
         customerUid: resolvedUid,
         customerAccountId: newOrder.customerAccountId?.slice(0, 128),
-        customerName: newOrder.customerName.slice(0, 160),
-        customerPhone: validPhone.slice(0, 40),
+        customerName: cleanName,
+        customerPhone: validPhone,
         customerEmail: newOrder.customerEmail?.slice(0, 200),
         address: newOrder.address?.slice(0, 500),
+        customerIp: sanitizeIpAddress(newOrder.customerIp),
         paymentMethod: newOrder.paymentMethod,
         transactionId: newOrder.transactionId?.slice(0, 120),
         senderPhone: newOrder.senderPhone?.slice(0, 40),
@@ -9863,108 +9984,248 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         couponCode: newOrder.couponCode?.slice(0, 64),
         discount: newOrder.discount,
         notes: newOrder.notes?.slice(0, 1000),
-        items: newOrder.items.slice(0, 50),
+        items: newOrder.items,
         subtotal: newOrder.subtotal,
         deliveryCharge: newOrder.deliveryCharge,
         total: newOrder.total,
         status: 'Pending' as const,
         date: newOrder.date,
-        createdBy: newOrder.createdBy,
+        createdBy: {
+          ...(resolvedUid ? { uid: resolvedUid } : {}),
+          name: cleanName,
+          role: 'customer' as const,
+          phone: validPhone,
+          at: now,
+        },
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
 
-      if (newOrder.items.length > 0) {
-        void setDoc(doc(db, 'orders', orderId), firestoreOrderPayload).catch((err) =>
-          handleFirestoreError(err, OperationType.CREATE, `orders/${orderId}`)
-        );
-      }
+      const rollback = () => {
+        productsRef.current = curProducts;
+        customerOrdersRef.current = curOrders;
+        customersRef.current = curCustomers;
+        setState((prev) => ({
+          ...prev,
+          products: curProducts,
+          customers: curCustomers,
+          customerOrders: curOrders,
+        }));
+      };
 
-      if (isFirebaseAdminRef.current) {
-        cloudHandledOrderStockIdsRef.current.add(orderId);
-        deductedProductsMap.forEach((nextProd, prodId) => {
-          const pid = sanitizeDocId(prodId);
-          void upsertFirestoreDoc(
-            doc(db, 'products', pid),
-            buildFirestoreProductPayload(nextProd, true),
-            buildFirestoreProductPayload(nextProd, false)
-          ).catch((err) => handleFirestoreError(err, OperationType.UPDATE, `products/${pid}`));
-        });
-        syncOwnerWorkspacePatch({
-          products: nextProductsList,
-          customerOrders: nextOrdersList,
-          customers: nextCustomersList,
-        });
-      } else if (ownerSessionUnlockedRef.current && !staffUserRef.current) {
-        syncOwnerWorkspacePatch({
-          products: nextProductsList,
-          customerOrders: nextOrdersList,
-        });
-      } else {
-        // Public customer or staff checkout: mirror order & trigger atomic server-side stock deduction
-        void fetch('/api/orders/mirror', {
+      const finalizeSideEffects = () => {
+        // Persist customer's own order receipt for Homepage "My Orders" history across all days
+        saveLocalMyOrder(newOrder);
+
+        // Prevent duplicate alert from same-tab echo, and alert immediately if admin/staff active in this tab
+        seenOrderIdsRef.current.add(orderId);
+        if (
+          isFirebaseAdminRef.current ||
+          ownerSessionUnlockedRef.current ||
+          Boolean(staffUserRef.current)
+        ) {
+          triggerNewOrderAlertRef.current(newOrder);
+        }
+
+        // Broadcast instant order event to any open Admin / Staff tabs in the browser
+        if (typeof BroadcastChannel !== 'undefined') {
+          try {
+            const ch = new BroadcastChannel('best_laptop_bd_sync');
+            ch.postMessage({ sender: tabIdRef.current, type: 'new-order', order: newOrder });
+            ch.close();
+          } catch {
+            // ignore BroadcastChannel errors
+          }
+        }
+
+        if (isFirebaseAdminRef.current) {
+          cloudHandledOrderStockIdsRef.current.add(orderId);
+          deductedProductsMap.forEach((nextProd, prodId) => {
+            const pid = sanitizeDocId(prodId);
+            void upsertFirestoreDoc(
+              doc(db, 'products', pid),
+              buildFirestoreProductPayload(nextProd, true),
+              buildFirestoreProductPayload(nextProd, false)
+            ).catch((err) => console.error(`Failed to update product stock ${pid}:`, err));
+          });
+          syncOwnerWorkspacePatch({
+            products: nextProductsList,
+            customerOrders: nextOrdersList,
+            customers: nextCustomersList,
+          });
+        } else if (ownerSessionUnlockedRef.current && !staffUserRef.current) {
+          syncOwnerWorkspacePatch({
+            products: nextProductsList,
+            customerOrders: nextOrdersList,
+          });
+        }
+
+        // Non-blocking Telegram notification via server-side endpoint (skips silently if not configured)
+        void fetch('/api/orders/telegram-notify', {
           method: 'POST',
           keepalive: true,
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            id: newOrder.id,
+            orderId: newOrder.id,
             orderNumber: newOrder.orderNumber,
             customerName: newOrder.customerName,
             customerPhone: validPhone,
-            customerEmail: newOrder.customerEmail,
             address: newOrder.address,
             paymentMethod: newOrder.paymentMethod,
-            transactionId: newOrder.transactionId,
-            senderPhone: newOrder.senderPhone,
-            paymentAmount: newOrder.paymentAmount,
-            advanceAmount: newOrder.advanceAmount,
-            remainingDue: newOrder.remainingDue,
-            couponCode: newOrder.couponCode,
-            discount: newOrder.discount,
-            notes: newOrder.notes,
+            total: newOrder.total,
             items: newOrder.items.map((it) => ({
-              productId: it.productId,
               productName: it.productName,
-              brand: it.brand,
               quantity: it.quantity,
               unitPrice: it.unitPrice,
               lineTotal: it.lineTotal,
             })),
-            subtotal: newOrder.subtotal,
-            deliveryCharge: newOrder.deliveryCharge,
-            total: newOrder.total,
-            date: newOrder.date,
           }),
         }).catch(() => undefined);
-      }
+      };
 
-      // Non-blocking Telegram notification via server-side endpoint (skips silently if not configured)
-      void fetch('/api/orders/telegram-notify', {
-        method: 'POST',
-        keepalive: true,
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          orderId: newOrder.id,
-          orderNumber: newOrder.orderNumber,
-          customerName: newOrder.customerName,
-          customerPhone: validPhone,
-          address: newOrder.address,
-          paymentMethod: newOrder.paymentMethod,
-          total: newOrder.total,
-          items: newOrder.items.map((it) => ({
-            productName: it.productName,
-            quantity: it.quantity,
-            unitPrice: it.unitPrice,
-            lineTotal: it.lineTotal,
-          })),
-        }),
-      }).catch(() => {
-        // Keep checkout smooth even if server Telegram route is offline
-      });
+      const mirrorOrderToServer = async (): Promise<boolean> => {
+        if (isFirebaseAdminRef.current) return false;
+        try {
+          const res = await fetch('/api/orders/mirror', {
+            method: 'POST',
+            keepalive: true,
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              id: newOrder.id,
+              orderNumber: newOrder.orderNumber,
+              customerName: newOrder.customerName,
+              customerPhone: validPhone,
+              customerEmail: newOrder.customerEmail,
+              address: newOrder.address,
+              customerIp: sanitizeIpAddress(newOrder.customerIp),
+              paymentMethod: newOrder.paymentMethod,
+              transactionId: newOrder.transactionId,
+              senderPhone: newOrder.senderPhone,
+              paymentAmount: newOrder.paymentAmount,
+              advanceAmount: newOrder.advanceAmount,
+              remainingDue: newOrder.remainingDue,
+              couponCode: newOrder.couponCode,
+              discount: newOrder.discount,
+              notes: newOrder.notes,
+              items: newOrder.items.map((it) => ({
+                productId: it.productId,
+                productName: it.productName,
+                brand: it.brand,
+                quantity: it.quantity,
+                unitPrice: it.unitPrice,
+                lineTotal: it.lineTotal,
+              })),
+              subtotal: newOrder.subtotal,
+              deliveryCharge: newOrder.deliveryCharge,
+              total: newOrder.total,
+              date: newOrder.date,
+            }),
+          });
+          return res.ok;
+        } catch {
+          return false;
+        }
+      };
 
-      return newOrder;
+      const writeOrderToFirestore = async (): Promise<{ ok: boolean; error?: string }> => {
+        if (newOrder.items.length === 0) {
+          return { ok: false, error: 'কার্টে কোনো পণ্য নেই।' };
+        }
+        try {
+          await setDoc(doc(db, 'orders', orderId), firestoreOrderPayload);
+          return { ok: true };
+        } catch (firstErr) {
+          const firstMsg = firstErr instanceof Error ? firstErr.message : String(firstErr);
+          const isTransient =
+            firstMsg.includes('unavailable') ||
+            firstMsg.includes('deadline-exceeded') ||
+            firstMsg.includes('offline') ||
+            firstMsg.includes('network');
+          if (isTransient) {
+            await new Promise((resolve) => setTimeout(resolve, 650));
+            try {
+              await setDoc(doc(db, 'orders', orderId), firestoreOrderPayload);
+              return { ok: true };
+            } catch (retryErr) {
+              console.error('Firestore order create retry failed:', retryErr);
+              return {
+                ok: false,
+                error: retryErr instanceof Error ? retryErr.message : String(retryErr),
+              };
+            }
+          }
+          console.error('Firestore order create failed:', firstErr);
+          return { ok: false, error: firstMsg };
+        }
+      };
+
+      return {
+        newOrder,
+        rollback,
+        finalizeSideEffects,
+        writeOrderToFirestore,
+        mirrorOrderToServer,
+      };
     },
     [markProductTouched, syncOwnerWorkspacePatch]
+  );
+
+  const placeCustomerOrder = useCallback(
+    (input: PlaceCustomerOrderInput): CustomerOrder => {
+      const prepared = prepareCustomerOrder(input);
+      prepared.finalizeSideEffects();
+      void prepared.writeOrderToFirestore().then((res) => {
+        if (!res.ok) {
+          notify('অর্ডার ক্লাউডে সেভ করতে সমস্যা হয়েছে। অনুগ্রহ করে আবার চেষ্টা করুন।', 'error');
+        }
+      });
+      if (!isFirebaseAdminRef.current) {
+        void prepared.mirrorOrderToServer();
+      }
+      return prepared.newOrder;
+    },
+    [prepareCustomerOrder, notify]
+  );
+
+  const placeCustomerOrderAsync = useCallback(
+    async (
+      input: PlaceCustomerOrderInput
+    ): Promise<
+      | { ok: true; order: CustomerOrder; firestoreSaved: boolean; mirrorSaved: boolean }
+      | { ok: false; error: string }
+    > => {
+      if (!input.items || input.items.length === 0) {
+        return { ok: false, error: 'কার্টে কোনো পণ্য নেই।' };
+      }
+      const capturedIp =
+        sanitizeIpAddress(input.customerIp) ?? (await resolveCustomerPublicIp());
+      const prepared = prepareCustomerOrder({
+        ...input,
+        customerIp: capturedIp,
+      });
+      const [firestoreRes, mirrorOk] = await Promise.all([
+        prepared.writeOrderToFirestore(),
+        prepared.mirrorOrderToServer(),
+      ]);
+
+      if (!firestoreRes.ok && !mirrorOk) {
+        prepared.rollback();
+        return {
+          ok: false,
+          error:
+            'অর্ডার সার্ভারে সেভ করা যায়নি। আপনার ইন্টারনেট সংযোগ চেক করে আবার চেষ্টা করুন।',
+        };
+      }
+
+      prepared.finalizeSideEffects();
+      return {
+        ok: true,
+        order: prepared.newOrder,
+        firestoreSaved: firestoreRes.ok,
+        mirrorSaved: mirrorOk,
+      };
+    },
+    [prepareCustomerOrder]
   );
 
   const deliverCustomerOrder = useCallback(
@@ -11418,6 +11679,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         dismissRestockedNotification,
         createSale,
         placeCustomerOrder,
+        placeCustomerOrderAsync,
         updateOrderStatus,
         updateOrderDetails,
         deliverCustomerOrder,

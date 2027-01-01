@@ -11,6 +11,7 @@ import {
   ImagePlus,
   Laptop,
   MapPin,
+  MessageCircle,
   Plus,
   RotateCcw,
   Save,
@@ -34,13 +35,31 @@ import {
   primeOrderNotificationAudio,
 } from '../utils/notificationSound';
 
-interface TelegramServerStatus {
+interface WhatsAppServerStatus {
   configured: boolean;
   enabled: boolean;
   source: 'env' | 'runtime' | 'none';
-  botTokenMasked: string;
-  chatIdMasked: string;
+  phoneNumberIdMasked: string;
+  hasAccessToken: boolean;
+  ownerAlertPhone: string;
   updatedAt: string | null;
+}
+
+function buildWaTestHref(rawPhone: string, shopName: string): string | null {
+  const digits = rawPhone.replace(/\D/g, '');
+  if (!digits) return null;
+  let normalized = digits;
+  if (digits.length === 11 && digits.startsWith('01')) {
+    normalized = `88${digits}`;
+  } else if (digits.length === 10 && digits.startsWith('1')) {
+    normalized = `880${digits}`;
+  }
+  if (normalized.length < 11) return null;
+  const text = [
+    `✅ Test Order Alert — ${shopName || 'Best Laptop BD'}`,
+    'Your WhatsApp alert number is connected for order notifications.',
+  ].join('\n');
+  return `https://wa.me/${normalized}?text=${encodeURIComponent(text)}`;
 }
 
 export function SettingsView() {
@@ -150,28 +169,32 @@ export function SettingsView() {
     setSavedFlash(false);
   };
 
-  // Server-only Telegram notification state (credentials never stored in browser)
-  const [tgStatus, setTgStatus] = useState<TelegramServerStatus | null>(null);
-  const [tgLoadingStatus, setTgLoadingStatus] = useState(false);
-  const [tgBotTokenInput, setTgBotTokenInput] = useState('');
-  const [tgShowBotToken, setTgShowBotToken] = useState(false);
-  const [tgChatIdInput, setTgChatIdInput] = useState('');
-  const [tgEnabled, setTgEnabled] = useState(true);
-  const [tgSaving, setTgSaving] = useState(false);
-  const [tgTesting, setTgTesting] = useState(false);
+  // WhatsApp Order Alerts state (Cloud API token stored securely on server only, never in browser)
+  const [waStatus, setWaStatus] = useState<WhatsAppServerStatus | null>(null);
+  const [waLoadingStatus, setWaLoadingStatus] = useState(false);
+  const [waAlertPhoneInput, setWaAlertPhoneInput] = useState(
+    state.settings.whatsappNumber || ''
+  );
+  const [waPhoneNumberIdInput, setWaPhoneNumberIdInput] = useState('');
+  const [waAccessTokenInput, setWaAccessTokenInput] = useState('');
+  const [waShowAccessToken, setWaShowAccessToken] = useState(false);
+  const [waEnabled, setWaEnabled] = useState(true);
+  const [waSaving, setWaSaving] = useState(false);
+  const [waTesting, setWaTesting] = useState(false);
+  const [waServerOnline, setWaServerOnline] = useState(true);
+  const [waTestLink, setWaTestLink] = useState<string | null>(null);
+  const [waHasAuth, setWaHasAuth] = useState(false);
 
-  const [tgHasAuth, setTgHasAuth] = useState(false);
-
-  const fetchTelegramStatus = useCallback(async () => {
+  const fetchWhatsAppStatus = useCallback(async () => {
     const authHeader = await getApiAuthHeader();
     const hasCookieSession = ownerSessionUnlocked || Boolean(staffUser);
     const hasAuth = Boolean(authHeader) || hasCookieSession;
-    setTgHasAuth(hasAuth);
+    setWaHasAuth(hasAuth);
     if (!hasAuth) {
-      setTgStatus(null);
+      setWaStatus(null);
       return;
     }
-    setTgLoadingStatus(true);
+    setWaLoadingStatus(true);
     try {
       const headers: Record<string, string> = {
         'X-Requested-With': 'BestLaptopBD',
@@ -181,49 +204,80 @@ export function SettingsView() {
           ? authHeader
           : `Bearer ${authHeader}`;
       }
-      const res = await fetch('/api/admin/telegram/status', {
+      const res = await fetch('/api/admin/whatsapp/status', {
         credentials: 'include',
         headers,
       });
-      const data = (await res.json().catch(() => ({}))) as Partial<TelegramServerStatus> & {
+      const ct = res.headers.get('content-type') || '';
+      if ((res.status === 404 || res.status === 405) && !ct.includes('application/json')) {
+        setWaServerOnline(false);
+        return;
+      }
+      const data = (await res.json().catch(() => ({}))) as Partial<WhatsAppServerStatus> & {
         ok?: boolean;
       };
       if (res.ok && data.ok) {
-        setTgStatus({
+        setWaServerOnline(true);
+        setWaStatus({
           configured: Boolean(data.configured),
           enabled: Boolean(data.enabled),
           source: data.source ?? 'none',
-          botTokenMasked: data.botTokenMasked || '',
-          chatIdMasked: data.chatIdMasked || '',
+          phoneNumberIdMasked: data.phoneNumberIdMasked || '',
+          hasAccessToken: Boolean(data.hasAccessToken),
+          ownerAlertPhone: data.ownerAlertPhone || '',
           updatedAt: data.updatedAt ?? null,
         });
-        setTgEnabled(data.configured ? Boolean(data.enabled) : true);
+        if (data.ownerAlertPhone) {
+          setWaAlertPhoneInput(data.ownerAlertPhone);
+        }
+        setWaEnabled(data.configured ? Boolean(data.enabled) : true);
       }
     } catch {
-      // Ignore network errors while status card remains usable
+      setWaServerOnline(false);
     } finally {
-      setTgLoadingStatus(false);
+      setWaLoadingStatus(false);
     }
   }, [getApiAuthHeader, ownerSessionUnlocked, staffUser]);
 
   useEffect(() => {
-    void fetchTelegramStatus();
-  }, [fetchTelegramStatus, sessionRestoreReady, isFirebaseAdmin, ownerSessionUnlocked]);
+    void fetchWhatsAppStatus();
+  }, [fetchWhatsAppStatus, sessionRestoreReady, isFirebaseAdmin, ownerSessionUnlocked]);
 
-  const handleSaveTelegramConfig = async () => {
+  useEffect(() => {
+    if (!waAlertPhoneInput && state.settings.whatsappNumber) {
+      setWaAlertPhoneInput(state.settings.whatsappNumber);
+    }
+  }, [state.settings.whatsappNumber, waAlertPhoneInput]);
+
+  const handleSaveWhatsAppConfig = async () => {
+    const cleanPhone = waAlertPhoneInput.trim();
+    const cleanPhoneId = waPhoneNumberIdInput.trim();
+    const cleanToken = waAccessTokenInput.trim();
+    if (!cleanPhone && !waStatus?.configured && (!cleanPhoneId || !cleanToken)) {
+      notify('Enter your WhatsApp alert number first.', 'error');
+      return;
+    }
+
+    // Always persist the linked WhatsApp alert number to store settings/Firestore (works on Vercel too)
+    if (cleanPhone) {
+      setWhatsappNumber(cleanPhone);
+      updateSettings({ whatsappNumber: cleanPhone });
+      setWaTestLink(buildWaTestHref(cleanPhone, shopName || state.settings.shopName));
+    }
+
+    if (!waServerOnline) {
+      notify('WhatsApp alert number saved! Direct WhatsApp links are ready.', 'success');
+      return;
+    }
+
     const authHeader = await getApiAuthHeader();
     const hasCookieSession = ownerSessionUnlocked || Boolean(staffUser);
     if (!authHeader && !hasCookieSession) {
       notify('Unlock as Owner or sign in with Settings permission first.', 'error');
       return;
     }
-    const cleanToken = tgBotTokenInput.trim();
-    const cleanChatId = tgChatIdInput.trim();
-    if (!tgStatus?.configured && (!cleanToken || !cleanChatId)) {
-      notify('Enter both Telegram Bot Token and Chat ID.', 'error');
-      return;
-    }
-    setTgSaving(true);
+
+    setWaSaving(true);
     try {
       const headers: Record<string, string> = {
         'Content-Type': 'application/json',
@@ -234,50 +288,76 @@ export function SettingsView() {
           ? authHeader
           : `Bearer ${authHeader}`;
       }
-      const res = await fetch('/api/admin/telegram/config', {
+      const res = await fetch('/api/admin/whatsapp/config', {
         method: 'POST',
         credentials: 'include',
         headers,
         body: JSON.stringify({
-          botToken: cleanToken || undefined,
-          chatId: cleanChatId || undefined,
-          enabled: tgEnabled,
+          ownerAlertPhone: cleanPhone || undefined,
+          phoneNumberId: cleanPhoneId || undefined,
+          accessToken: cleanToken || undefined,
+          enabled: waEnabled,
         }),
       });
-      const data = (await res.json().catch(() => ({}))) as Partial<TelegramServerStatus> & {
+      const ct = res.headers.get('content-type') || '';
+      if ((res.status === 404 || res.status === 405) && !ct.includes('application/json')) {
+        setWaServerOnline(false);
+        notify('WhatsApp alert number saved for direct links!', 'success');
+        return;
+      }
+      const data = (await res.json().catch(() => ({}))) as Partial<WhatsAppServerStatus> & {
         ok?: boolean;
         error?: string;
       };
       if (!res.ok || !data.ok) {
-        notify(data.error || 'Could not save Telegram settings.', 'error');
+        notify(data.error || 'Could not save WhatsApp settings.', 'error');
         return;
       }
-      setTgStatus({
+      setWaStatus({
         configured: Boolean(data.configured),
         enabled: Boolean(data.enabled),
         source: data.source ?? 'runtime',
-        botTokenMasked: data.botTokenMasked || '',
-        chatIdMasked: data.chatIdMasked || '',
+        phoneNumberIdMasked: data.phoneNumberIdMasked || '',
+        hasAccessToken: Boolean(data.hasAccessToken),
+        ownerAlertPhone: data.ownerAlertPhone || cleanPhone,
         updatedAt: data.updatedAt ?? null,
       });
-      setTgBotTokenInput('');
-      setTgChatIdInput('');
-      notify('Telegram credentials saved securely on server!');
+      setWaPhoneNumberIdInput('');
+      setWaAccessTokenInput('');
+      notify(
+        data.configured
+          ? 'WhatsApp Cloud API settings saved securely on server!'
+          : 'WhatsApp alert number saved!',
+        'success'
+      );
     } catch {
-      notify('Network error while saving Telegram configuration.', 'error');
+      notify('WhatsApp number saved locally. Server API unreachable right now.', 'info');
     } finally {
-      setTgSaving(false);
+      setWaSaving(false);
     }
   };
 
-  const handleSendTelegramTest = async () => {
+  const handleSendWhatsAppTest = async () => {
+    const cleanPhone = (waAlertPhoneInput || state.settings.whatsappNumber || '').trim();
+    const directHref = buildWaTestHref(cleanPhone, shopName || state.settings.shopName);
+    if (!cleanPhone || !directHref) {
+      notify('Enter a valid WhatsApp phone number first (e.g., 01711-000000).', 'error');
+      return;
+    }
+    setWaTestLink(directHref);
+
+    if (!waServerOnline) {
+      notify('Tap "Open WhatsApp Test" below to test your number on WhatsApp.', 'info');
+      return;
+    }
+
     const authHeader = await getApiAuthHeader();
     const hasCookieSession = ownerSessionUnlocked || Boolean(staffUser);
     if (!authHeader && !hasCookieSession) {
       notify('Unlock as Owner or sign in with Settings permission first.', 'error');
       return;
     }
-    setTgTesting(true);
+    setWaTesting(true);
     try {
       const headers: Record<string, string> = {
         'Content-Type': 'application/json',
@@ -288,43 +368,59 @@ export function SettingsView() {
           ? authHeader
           : `Bearer ${authHeader}`;
       }
-      const res = await fetch('/api/admin/telegram/test', {
+      const res = await fetch('/api/admin/whatsapp/test', {
         method: 'POST',
         credentials: 'include',
         headers,
         body: JSON.stringify({
-          botToken: tgBotTokenInput.trim() || undefined,
-          chatId: tgChatIdInput.trim() || undefined,
+          ownerAlertPhone: cleanPhone,
+          phoneNumberId: waPhoneNumberIdInput.trim() || undefined,
+          accessToken: waAccessTokenInput.trim() || undefined,
         }),
       });
+      const ct = res.headers.get('content-type') || '';
+      if ((res.status === 404 || res.status === 405) && !ct.includes('application/json')) {
+        setWaServerOnline(false);
+        notify('Tap "Open WhatsApp Test" below to test on WhatsApp.', 'info');
+        return;
+      }
       const data = (await res.json().catch(() => ({}))) as {
         ok?: boolean;
+        sentViaApi?: boolean;
+        whatsappUrl?: string;
         error?: string;
-        status?: TelegramServerStatus;
+        status?: WhatsAppServerStatus;
       };
+      if (data.whatsappUrl) {
+        setWaTestLink(data.whatsappUrl);
+      }
       if (!res.ok || !data.ok) {
-        notify(data.error || 'Failed to send Telegram test message.', 'error');
+        notify(data.error || 'Could not send via Cloud API. Use "Open WhatsApp Test" below.', 'error');
         return;
       }
       if (data.status) {
-        setTgStatus(data.status);
-        setTgEnabled(Boolean(data.status.enabled));
+        setWaStatus(data.status);
+        setWaEnabled(Boolean(data.status.enabled));
       }
-      setTgBotTokenInput('');
-      setTgChatIdInput('');
-      notify('Test message sent to your Telegram chat!', 'success');
+      setWaPhoneNumberIdInput('');
+      setWaAccessTokenInput('');
+      if (data.sentViaApi) {
+        notify('Test message sent via WhatsApp Cloud API!', 'success');
+      } else {
+        notify('WhatsApp link ready! Tap "Open WhatsApp Test" below.', 'info');
+      }
     } catch {
-      notify('Network error while contacting Telegram API.', 'error');
+      notify('Tap "Open WhatsApp Test" below to test your WhatsApp number.', 'info');
     } finally {
-      setTgTesting(false);
+      setWaTesting(false);
     }
   };
 
-  const handleClearTelegramConfig = async () => {
+  const handleClearWhatsAppConfig = async () => {
     const authHeader = await getApiAuthHeader();
     const hasCookieSession = ownerSessionUnlocked || Boolean(staffUser);
     if (!authHeader && !hasCookieSession) return;
-    setTgSaving(true);
+    setWaSaving(true);
     try {
       const headers: Record<string, string> = {
         'Content-Type': 'application/json',
@@ -335,33 +431,34 @@ export function SettingsView() {
           ? authHeader
           : `Bearer ${authHeader}`;
       }
-      const res = await fetch('/api/admin/telegram/config', {
+      const res = await fetch('/api/admin/whatsapp/config', {
         method: 'POST',
         credentials: 'include',
         headers,
         body: JSON.stringify({ clear: true }),
       });
-      const data = (await res.json().catch(() => ({}))) as Partial<TelegramServerStatus> & {
+      const data = (await res.json().catch(() => ({}))) as Partial<WhatsAppServerStatus> & {
         ok?: boolean;
         error?: string;
       };
       if (!res.ok || !data.ok) {
-        notify(data.error || 'Could not disconnect Telegram.', 'error');
+        notify(data.error || 'Could not disconnect WhatsApp API.', 'error');
         return;
       }
-      setTgStatus({
+      setWaStatus({
         configured: false,
         enabled: false,
         source: 'none',
-        botTokenMasked: '',
-        chatIdMasked: '',
+        phoneNumberIdMasked: '',
+        hasAccessToken: false,
+        ownerAlertPhone: data.ownerAlertPhone || waAlertPhoneInput,
         updatedAt: data.updatedAt ?? null,
       });
-      setTgBotTokenInput('');
-      setTgChatIdInput('');
-      notify('Telegram bot disconnected from server.', 'info');
+      setWaPhoneNumberIdInput('');
+      setWaAccessTokenInput('');
+      notify('WhatsApp Cloud API disconnected from server.', 'info');
     } finally {
-      setTgSaving(false);
+      setWaSaving(false);
     }
   };
 
@@ -966,18 +1063,29 @@ export function SettingsView() {
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <ShieldCheck className="w-4 h-4 text-[#3749BB]" />
-                <p className="text-xs font-bold text-slate-900">
-                  Firebase Admin Access &amp; Cloud Sync
-                </p>
+                <div>
+                  <p className="text-xs font-bold text-slate-900">
+                    Firebase Admin Access &amp; Cloud Sync
+                  </p>
+                  <p className="text-[11px] text-slate-500">
+                    Keeps your products, orders, and settings saved securely in the cloud, locked to your Owner Gmail.
+                  </p>
+                </div>
               </div>
               <span
-                className={`px-2 py-0.5 rounded-full text-[11px] font-bold ${
-                  cloudSynced
+                className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold shrink-0 ${
+                  isFirebaseAdmin && cloudSynced
                     ? 'bg-emerald-100 text-emerald-800'
+                    : isFirebaseAdmin
+                    ? 'bg-blue-100 text-blue-800'
                     : 'bg-amber-100 text-amber-800'
                 }`}
               >
-                {cloudSynced ? 'Cloud Synced' : 'Local / Pending Sync'}
+                {isFirebaseAdmin && cloudSynced
+                  ? 'Cloud Connected'
+                  : isFirebaseAdmin
+                  ? 'Syncing...'
+                  : 'Not Connected'}
               </span>
             </div>
 
@@ -1067,16 +1175,16 @@ export function SettingsView() {
         </div>
       </form>
 
-      {/* New Order Sound & Optional Telegram Notifications */}
+      {/* New Order Sound & WhatsApp Notifications */}
       <section className="bg-white border border-slate-200 rounded-xl p-5 sm:p-6 space-y-5">
         <div className="pb-3 border-b border-slate-200 flex items-start gap-2.5">
           <Bell className="w-5 h-5 text-[#EF4A23] shrink-0 mt-0.5" />
           <div>
             <h2 className="text-base font-bold text-slate-900">
-              Order Alerts &amp; Telegram Notifications
+              Order Alerts &amp; WhatsApp Notifications
             </h2>
             <p className="text-xs text-slate-500 mt-0.5">
-              Control real-time website order sound chimes and optional Telegram Bot alerts.
+              Control real-time website order sound chimes and WhatsApp order alerts.
             </p>
           </div>
         </div>
@@ -1134,42 +1242,47 @@ export function SettingsView() {
           </div>
         </div>
 
-        {/* Telegram Bot Alerts (Server-Side Storage Only) */}
+        {/* WhatsApp Order Alerts */}
         <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <p className="text-sm font-bold text-slate-900">
-                Telegram Order Bot (Optional)
+              <p className="text-sm font-bold text-slate-900 flex items-center gap-1.5">
+                <MessageCircle className="w-4 h-4 text-emerald-600" />
+                <span>WhatsApp Order Alerts (Optional)</span>
               </p>
               <p className="text-xs text-slate-500 mt-0.5">
-                Stored securely on the server (never saved in browser storage or frontend code). Sends order #, customer name, phone, items, and total automatically.
+                Add your WhatsApp number for direct alerts. For automatic server-side messages, optionally enter Meta WhatsApp Cloud API credentials (stored securely on the server only).
               </p>
             </div>
             <span
               className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold shrink-0 ${
-                tgLoadingStatus
+                waLoadingStatus
                   ? 'bg-slate-200 text-slate-700'
-                  : tgStatus?.configured && tgStatus.enabled
+                  : waStatus?.configured && waStatus.enabled
                   ? 'bg-emerald-100 text-emerald-800'
-                  : tgStatus?.configured
+                  : waStatus?.configured
                   ? 'bg-amber-100 text-amber-800'
+                  : waAlertPhoneInput.trim() || state.settings.whatsappNumber
+                  ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
                   : 'bg-slate-200 text-slate-700'
               }`}
             >
-              {tgLoadingStatus
+              {waLoadingStatus
                 ? 'Checking...'
-                : tgStatus?.configured && tgStatus.enabled
-                ? 'Connected'
-                : tgStatus?.configured
+                : waStatus?.configured && waStatus.enabled
+                ? 'Connected (API)'
+                : waStatus?.configured
                 ? 'Paused'
+                : waAlertPhoneInput.trim() || state.settings.whatsappNumber
+                ? 'Direct Link Ready'
                 : 'Not Configured'}
             </span>
           </div>
 
-          {!tgHasAuth ? (
+          {!waHasAuth ? (
             <div className="p-3 rounded-lg bg-amber-50 border border-amber-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
               <p className="text-xs text-amber-900">
-                Sign in with your Owner PIN, Admin Google Account, or a Settings-permitted account to configure server-side Telegram credentials.
+                Sign in with your Owner Google Account or a Settings-permitted account to configure WhatsApp alert settings.
               </p>
               <button
                 type="button"
@@ -1189,49 +1302,83 @@ export function SettingsView() {
             </div>
           ) : (
             <div className="space-y-3">
-              {tgStatus?.configured && (
+              {waStatus?.configured && (
                 <div className="px-3 py-2 rounded-lg bg-white border border-emerald-200 text-xs text-slate-700 flex flex-wrap items-center justify-between gap-2">
                   <span>
-                    Saved on server ({tgStatus.source === 'env' ? 'Environment' : 'Server Memory'}):{' '}
-                    <strong className="font-mono-num">Token {tgStatus.botTokenMasked}</strong> ·{' '}
-                    <strong className="font-mono-num">Chat {tgStatus.chatIdMasked}</strong>
+                    Saved on server ({waStatus.source === 'env' ? 'Environment' : 'Server Memory'}):{' '}
+                    <strong className="font-mono-num">
+                      Phone ID {waStatus.phoneNumberIdMasked}
+                    </strong>{' '}
+                    · <strong>Access Token Saved</strong>
                   </span>
                   <button
                     type="button"
-                    disabled={tgSaving}
-                    onClick={() => void handleClearTelegramConfig()}
+                    disabled={waSaving}
+                    onClick={() => void handleClearWhatsAppConfig()}
                     className="text-xs font-semibold text-red-600 hover:underline cursor-pointer disabled:opacity-50"
                   >
-                    Disconnect
+                    Disconnect API
                   </button>
                 </div>
               )}
 
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Admin Alert WhatsApp Number
+                </label>
+                <input
+                  type="text"
+                  value={waAlertPhoneInput}
+                  onChange={(e) => setWaAlertPhoneInput(e.target.value)}
+                  autoComplete="tel"
+                  placeholder="e.g. 01711-000000 or +8801711000000"
+                  className="w-full px-3 py-2 text-xs font-mono-num bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                />
+              </div>
+
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Telegram Bot Token
+                    WhatsApp Phone Number ID (Optional)
+                  </label>
+                  <input
+                    type="text"
+                    value={waPhoneNumberIdInput}
+                    onChange={(e) => setWaPhoneNumberIdInput(e.target.value)}
+                    autoComplete="off"
+                    placeholder={
+                      waStatus?.configured
+                        ? `Saved (${waStatus.phoneNumberIdMasked}) — enter to replace`
+                        : 'e.g. 123456789012345'
+                    }
+                    className="w-full px-3 py-2 text-xs font-mono-num bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    WhatsApp Access Token (Optional)
                   </label>
                   <div className="relative">
                     <input
-                      type={tgShowBotToken ? 'text' : 'password'}
-                      value={tgBotTokenInput}
-                      onChange={(e) => setTgBotTokenInput(e.target.value)}
+                      type={waShowAccessToken ? 'text' : 'password'}
+                      value={waAccessTokenInput}
+                      onChange={(e) => setWaAccessTokenInput(e.target.value)}
                       autoComplete="off"
                       placeholder={
-                        tgStatus?.configured
-                          ? `Saved (${tgStatus.botTokenMasked}) — paste to replace`
-                          : 'e.g. 1234567890:AAH...'
+                        waStatus?.configured
+                          ? 'Saved on server — paste to replace'
+                          : 'e.g. EAAG...'
                       }
-                      className="w-full pl-3 pr-9 py-2 text-xs font-mono-num bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+                      className="w-full pl-3 pr-9 py-2 text-xs font-mono-num bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500"
                     />
                     <button
                       type="button"
-                      onClick={() => setTgShowBotToken((v) => !v)}
-                      aria-label={tgShowBotToken ? 'Hide Bot Token' : 'Show Bot Token'}
+                      onClick={() => setWaShowAccessToken((v) => !v)}
+                      aria-label={waShowAccessToken ? 'Hide Access Token' : 'Show Access Token'}
                       className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
                     >
-                      {tgShowBotToken ? (
+                      {waShowAccessToken ? (
                         <EyeOff className="w-3.5 h-3.5" />
                       ) : (
                         <Eye className="w-3.5 h-3.5" />
@@ -1239,55 +1386,48 @@ export function SettingsView() {
                     </button>
                   </div>
                 </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Telegram Chat ID
-                  </label>
-                  <input
-                    type="text"
-                    value={tgChatIdInput}
-                    onChange={(e) => setTgChatIdInput(e.target.value)}
-                    autoComplete="off"
-                    placeholder={
-                      tgStatus?.configured
-                        ? `Saved (${tgStatus.chatIdMasked}) — enter to replace`
-                        : 'e.g. -1001234567890 or 123456789'
-                    }
-                    className="w-full px-3 py-2 text-xs font-mono-num bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
-                  />
-                </div>
               </div>
 
               <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
                 <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer">
                   <input
                     type="checkbox"
-                    checked={tgEnabled}
-                    onChange={(e) => setTgEnabled(e.target.checked)}
-                    className="w-4 h-4 rounded border-slate-300 text-[#3749BB]"
+                    checked={waEnabled}
+                    onChange={(e) => setWaEnabled(e.target.checked)}
+                    className="w-4 h-4 rounded border-slate-300 text-emerald-600"
                   />
-                  <span>Enable automatic Telegram alerts on new website orders</span>
+                  <span>Enable automatic WhatsApp alerts on new website orders</span>
                 </label>
 
                 <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
-                    disabled={tgTesting || tgSaving}
-                    onClick={() => void handleSendTelegramTest()}
+                    disabled={waTesting || waSaving}
+                    onClick={() => void handleSendWhatsAppTest()}
                     className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-white hover:bg-slate-100 border border-slate-300 text-xs font-semibold text-slate-800 rounded-lg cursor-pointer disabled:opacity-50"
                   >
-                    <Send className="w-3.5 h-3.5 text-[#3749BB]" />
-                    <span>{tgTesting ? 'Sending...' : 'Send test message'}</span>
+                    <Send className="w-3.5 h-3.5 text-emerald-600" />
+                    <span>{waTesting ? 'Sending...' : 'Send test message'}</span>
                   </button>
+                  {waTestLink && (
+                    <a
+                      href={waTestLink}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-xs font-semibold text-emerald-700 rounded-lg"
+                    >
+                      <MessageCircle className="w-3.5 h-3.5" />
+                      <span>Open WhatsApp Test</span>
+                    </a>
+                  )}
                   <button
                     type="button"
-                    disabled={tgSaving || tgTesting}
-                    onClick={() => void handleSaveTelegramConfig()}
-                    className="inline-flex items-center gap-1.5 px-4 py-2 bg-[#3749BB] hover:bg-[#2a3998] text-white text-xs font-semibold rounded-lg cursor-pointer disabled:opacity-50"
+                    disabled={waSaving || waTesting}
+                    onClick={() => void handleSaveWhatsAppConfig()}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold rounded-lg cursor-pointer disabled:opacity-50"
                   >
                     <Save className="w-3.5 h-3.5" />
-                    <span>{tgSaving ? 'Saving...' : 'Save Telegram Settings'}</span>
+                    <span>{waSaving ? 'Saving...' : 'Save WhatsApp Settings'}</span>
                   </button>
                 </div>
               </div>

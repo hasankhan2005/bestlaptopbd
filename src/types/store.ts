@@ -122,6 +122,7 @@ export type NavTab =
   | 'combos'
   | 'coupons'
   | 'customers'
+  | 'customer-ips'
   | 'stock-requests'
   | 'reviews'
   | 'questions'
@@ -441,6 +442,7 @@ export interface CustomerOrder {
   customerPhone: string;
   customerEmail?: string;
   address?: string;
+  customerIp?: string;
   paymentMethod?: PaymentType;
   paymentStatus?: PaymentVerificationStatus;
   paymentAmount?: number;

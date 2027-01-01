@@ -10,6 +10,7 @@ import {
   MapPin,
   PackageCheck,
   Phone,
+  Search,
   ShieldCheck,
   ShoppingBag,
   User,
@@ -17,13 +18,20 @@ import {
   X,
 } from 'lucide-react';
 import { sanitizeCustomerUsername, useStore } from '../context/StoreContext';
+import { CustomerOrder } from '../types/store';
 import { formatBDT, formatDateTime } from '../utils/format';
+import {
+  getLocalMyOrders,
+  mergeLocalAndCloudMyOrders,
+  subscribeMyOrdersChange,
+} from '../utils/myOrdersHistory';
 import { evaluatePasswordStrength } from '../utils/passwordStrength';
 import { PremiumPasswordField } from './PremiumPasswordField';
 
 interface CustomerAccountModalProps {
   open: boolean;
   onClose: () => void;
+  initialTab?: 'account' | 'orders';
 }
 
 function suggestUsernameBase(rawName: string): string {
@@ -31,7 +39,11 @@ function suggestUsernameBase(rawName: string): string {
   return base.length >= 3 ? base.slice(0, 15) : `${base}123`;
 }
 
-export function CustomerAccountModal({ open, onClose }: CustomerAccountModalProps) {
+export function CustomerAccountModal({
+  open,
+  onClose,
+  initialTab = 'account',
+}: CustomerAccountModalProps) {
   const {
     state,
     notify,
@@ -53,8 +65,24 @@ export function CustomerAccountModal({ open, onClose }: CustomerAccountModalProp
 
   const { products, settings, customerOrders: storeCustomerOrders = [] } = state;
 
+  const [viewTab, setViewTab] = useState<'account' | 'orders'>(initialTab);
   const [mode, setMode] = useState<'login' | 'register' | 'forgot'>('login');
   const [submitting, setSubmitting] = useState(false);
+  const [localMyOrders, setLocalMyOrders] = useState<CustomerOrder[]>(() => getLocalMyOrders());
+  const [trackLookupId, setTrackLookupId] = useState('');
+
+  useEffect(() => {
+    if (open) {
+      setViewTab(initialTab);
+      setLocalMyOrders(getLocalMyOrders());
+    }
+  }, [open, initialTab]);
+
+  useEffect(() => {
+    return subscribeMyOrdersChange(() => {
+      setLocalMyOrders(getLocalMyOrders());
+    });
+  }, []);
 
   // Login fields
   const [loginEmail, setLoginEmail] = useState('');
@@ -123,13 +151,27 @@ export function CustomerAccountModal({ open, onClose }: CustomerAccountModalProp
     };
   }, [usernameInput, creatingUsername, customerCheckUsername]);
 
-  // Strict UID isolation: ONLY orders matching authenticated customer's UID
+  // Strict isolation: signed-in customer's UID-scoped Firestore orders merged with ONLY this browser's own placed orders
   const myOrders = useMemo(() => {
-    if (!open || !customerProfile) return [];
-    return storeCustomerOrders.filter(
-      (o) => o.customerUid === customerProfile.uid
-    );
-  }, [open, customerProfile, storeCustomerOrders]);
+    if (!open) return [];
+    const cloudOwnOrders = customerProfile
+      ? storeCustomerOrders.filter((o) => o.customerUid === customerProfile.uid)
+      : [];
+    return mergeLocalAndCloudMyOrders(localMyOrders, cloudOwnOrders);
+  }, [open, customerProfile, storeCustomerOrders, localMyOrders]);
+
+  const handleTrackLookup = (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleaned = trackLookupId.trim().toUpperCase();
+    if (!cleaned) return;
+    if (typeof window !== 'undefined') {
+      const url = new URL(window.location.href);
+      url.searchParams.set('track', cleaned);
+      window.history.pushState({}, '', `${url.pathname}${url.search}${url.hash}`);
+      window.dispatchEvent(new PopStateEvent('popstate'));
+      onClose();
+    }
+  };
 
   if (!open) return null;
 
@@ -314,9 +356,15 @@ export function CustomerAccountModal({ open, onClose }: CustomerAccountModalProp
         {/* Header */}
         <div className="px-5 py-3.5 bg-[#081621] text-white flex items-center justify-between shrink-0">
           <div className="flex items-center gap-2">
-            <User className="w-4 h-4 text-[#EF4A23]" />
+            {viewTab === 'orders' ? (
+              <ShoppingBag className="w-4 h-4 text-[#EF4A23]" />
+            ) : (
+              <User className="w-4 h-4 text-[#EF4A23]" />
+            )}
             <h3 className="text-sm font-bold">
-              {isFirebaseAdmin
+              {viewTab === 'orders'
+                ? `My Orders (${myOrders.length})`
+                : isFirebaseAdmin
                 ? 'Admin Session Active'
                 : customerProfile
                 ? creatingUsername
@@ -337,8 +385,175 @@ export function CustomerAccountModal({ open, onClose }: CustomerAccountModalProp
           </button>
         </div>
 
+        {/* Top Switcher Tabs: Account vs Order History (available to both guests & logged-in customers) */}
+        <div className="grid grid-cols-2 border-b border-slate-200 bg-slate-50 shrink-0">
+          <button
+            type="button"
+            onClick={() => setViewTab('orders')}
+            className={`py-2.5 text-xs font-bold inline-flex items-center justify-center gap-1.5 border-b-2 transition-colors cursor-pointer ${
+              viewTab === 'orders'
+                ? 'border-[#EF4A23] text-[#EF4A23] bg-white'
+                : 'border-transparent text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            <ShoppingBag className="w-3.5 h-3.5" />
+            <span>অর্ডার হিস্ট্রি ({myOrders.length})</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setViewTab('account')}
+            className={`py-2.5 text-xs font-bold inline-flex items-center justify-center gap-1.5 border-b-2 transition-colors cursor-pointer ${
+              viewTab === 'account'
+                ? 'border-[#3749BB] text-[#3749BB] bg-white'
+                : 'border-transparent text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            <User className="w-3.5 h-3.5" />
+            <span>{customerProfile ? 'My Account' : 'Login / Account'}</span>
+          </button>
+        </div>
+
         <div className="flex-1 overflow-y-auto p-5">
-          {isFirebaseAdmin && firebaseUser ? (
+          {viewTab === 'orders' ? (
+            <div className="space-y-4">
+              {/* Order ID Tracking Lookup */}
+              <form onSubmit={handleTrackLookup} className="space-y-2">
+                <label className="block text-xs font-bold text-slate-700">
+                  অর্ডার নম্বর দিয়ে ট্র্যাক করুন (Track by Order ID)
+                </label>
+                <div className="flex gap-2">
+                  <div className="relative flex-1">
+                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      type="text"
+                      value={trackLookupId}
+                      onChange={(e) => setTrackLookupId(e.target.value)}
+                      placeholder="যেমন: ORD-123456"
+                      className="w-full pl-8 pr-3 py-2 text-xs font-mono-num border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#3749BB]"
+                    />
+                  </div>
+                  <button
+                    type="submit"
+                    className="px-3.5 py-2 bg-[#3749BB] hover:bg-[#2a3998] text-white text-xs font-bold rounded-lg shrink-0 cursor-pointer"
+                  >
+                    Track
+                  </button>
+                </div>
+              </form>
+
+              {myOrders.length === 0 ? (
+                <div className="border border-slate-200 rounded-xl p-6 text-center space-y-2">
+                  <PackageCheck className="w-8 h-8 text-slate-300 mx-auto" />
+                  <p className="text-xs font-bold text-slate-800">
+                    এখনো কোনো অর্ডার পাওয়া যায়নি
+                  </p>
+                  <p className="text-[11px] text-slate-500 leading-relaxed">
+                    আপনি এই ব্রাউজার থেকে অর্ডার করলে অথবা আপনার অ্যাকাউন্টে লগইন করলে আপনার সব অর্ডার হিস্ট্রি এখানে স্থায়ীভাবে দেখা যাবে।
+                  </p>
+                  {!customerProfile && (
+                    <button
+                      type="button"
+                      onClick={() => setViewTab('account')}
+                      className="mt-1 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-[#3749BB] text-xs font-bold cursor-pointer"
+                    >
+                      <User className="w-3.5 h-3.5" />
+                      <span>Login to Sync All Orders</span>
+                    </button>
+                  )}
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  {myOrders.map((order) => {
+                    const statusStyle =
+                      order.status === 'Delivered'
+                        ? 'bg-emerald-100 text-emerald-800'
+                        : order.status === 'Cancelled'
+                        ? 'bg-red-100 text-red-700'
+                        : order.status === 'Out for Delivery'
+                        ? 'bg-purple-100 text-purple-800'
+                        : order.status === 'Processing'
+                        ? 'bg-blue-100 text-blue-800'
+                        : 'bg-amber-100 text-amber-800';
+                    return (
+                      <div
+                        key={`hist_${order.id}`}
+                        className="border border-slate-200 rounded-xl p-3.5 space-y-2.5 bg-white shadow-xs"
+                      >
+                        <div className="flex items-center justify-between gap-2 text-xs">
+                          <div>
+                            <span className="font-mono-num font-bold text-slate-900">
+                              #{order.orderNumber}
+                            </span>
+                            <span className="block font-mono-num text-[11px] text-slate-500">
+                              {formatDateTime(order.date)}
+                            </span>
+                          </div>
+                          <div className="text-right">
+                            <span
+                              className={`inline-block px-2 py-0.5 rounded-md text-[11px] font-bold ${statusStyle}`}
+                            >
+                              {order.status}
+                            </span>
+                            {order.courierName && (
+                              <span className="block text-[10px] text-slate-500 mt-0.5">
+                                {order.courierName}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="space-y-1">
+                          {order.items.map((item, idx) => {
+                            const prod = products.find((p) => p.id === item.productId);
+                            return (
+                              <div
+                                key={`${item.productId}_${idx}`}
+                                className="flex items-center justify-between text-xs text-slate-700"
+                              >
+                                <span className="truncate pr-2">
+                                  {item.productName || prod?.name || 'Product'} × {item.quantity}
+                                </span>
+                                <span className="font-mono-num font-semibold shrink-0">
+                                  {formatBDT(item.unitPrice * item.quantity)}
+                                </span>
+                              </div>
+                            );
+                          })}
+                        </div>
+
+                        <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-xs font-bold">
+                          <span className="text-slate-700">
+                            Total ({order.paymentMethod || 'Cash'})
+                          </span>
+                          <span className="text-[#EF4A23] font-mono-num">
+                            {formatBDT(order.total)}
+                          </span>
+                        </div>
+
+                        <div className="flex items-center gap-2 pt-0.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (typeof window !== 'undefined') {
+                                const url = new URL(window.location.href);
+                                url.searchParams.set('track', order.orderNumber);
+                                window.history.pushState({}, '', `${url.pathname}${url.search}${url.hash}`);
+                                window.dispatchEvent(new PopStateEvent('popstate'));
+                                onClose();
+                              }
+                            }}
+                            className="flex-1 py-1.5 px-2.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-[11px] font-bold text-[#3749BB] cursor-pointer"
+                          >
+                            Live Status
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          ) : isFirebaseAdmin && firebaseUser ? (
             <div className="space-y-4">
               <div className="bg-amber-50 border border-amber-200 rounded-xl p-4 space-y-2">
                 <p className="text-xs font-bold text-amber-900 flex items-center gap-1.5">

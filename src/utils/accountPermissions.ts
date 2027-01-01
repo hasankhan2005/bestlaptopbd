@@ -101,6 +101,13 @@ export const MANAGEABLE_PERMISSION_OPTIONS: ManageablePermissionOption[] = [
     sensitive: true,
   },
   {
+    id: 'customer-ips',
+    label: 'Customer IP Logs',
+    group: 'Operations & Finance',
+    description: 'Serial table of customer names, phones, addresses & order IP addresses',
+    sensitive: true,
+  },
+  {
     id: 'account-ledger',
     label: 'Account Ledger',
     group: 'Operations & Finance',

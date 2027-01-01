@@ -3,8 +3,14 @@ import {
   ArrowRight,
   CheckCircle2,
   ClipboardList,
+  CreditCard,
+  Eye,
   FileText,
   Lock,
+  MapPin,
+  MessageCircle,
+  Package,
+  Phone,
   RefreshCw,
   Search,
   ShieldCheck,
@@ -19,7 +25,36 @@ import {
   Sale,
 } from '../types/store';
 import { useStore } from '../context/StoreContext';
-import { formatBDT } from '../utils/format';
+import { formatBDT, formatDateTime } from '../utils/format';
+
+function buildOrderWhatsAppHref(order: CustomerOrder, shopName: string, code?: string | null): string {
+  const digits = (order.customerPhone || '').replace(/\D/g, '');
+  const waPhone = /^01[3-9]\d{8}$/.test(digits)
+    ? `88${digits}`
+    : /^8801[3-9]\d{8}$/.test(digits)
+    ? digits
+    : digits;
+  const itemsText = order.items
+    .map((it) => `• ${it.productName} × ${it.quantity} (${formatBDT(it.lineTotal)})`)
+    .join('\n');
+  const codeLine = code ? `\nConfirmation Code: ${code}\n` : '\n';
+  const msg =
+    `আসসালামু আলাইকুম ${order.customerName},\n` +
+    `${shopName} থেকে আপনার অর্ডার (${order.orderNumber}) টি রিসিভ হয়েছে।\n\n` +
+    `পণ্য:\n${itemsText}\n` +
+    `মোট: ${formatBDT(order.total)}` +
+    codeLine +
+    `অর্ডারটি কনফার্ম করতে অনুগ্রহ করে "YES" রিপ্লাই করুন। ধন্যবাদ!`;
+  return `https://wa.me/${waPhone}?text=${encodeURIComponent(msg)}`;
+}
+
+function getOrderStatusBadgeClass(status: OrderStatus): string {
+  if (status === 'Delivered') return 'bg-emerald-50 text-emerald-700 border-emerald-200';
+  if (status === 'Out for Delivery') return 'bg-purple-50 text-purple-700 border-purple-200';
+  if (status === 'Processing') return 'bg-blue-50 text-blue-700 border-blue-200';
+  if (status === 'Cancelled') return 'bg-red-50 text-red-600 border-red-200';
+  return 'bg-amber-50 text-amber-700 border-amber-200';
+}
 
 interface OrdersViewProps {
   onOpenInvoice: (sale: Sale) => void;
@@ -55,6 +90,9 @@ export function OrdersView({ onOpenInvoice }: OrdersViewProps) {
   const [statusFilter, setStatusFilter] = useState<'All' | OrderStatus>('All');
   const [search, setSearch] = useState('');
 
+  // View Order Details Modal State
+  const [viewTarget, setViewTarget] = useState<CustomerOrder | null>(null);
+
   // Confirm OTP Modal State
   const [confirmTarget, setConfirmTarget] = useState<CustomerOrder | null>(null);
   const [otpCodeInput, setOtpCodeInput] = useState('');
@@ -63,6 +101,7 @@ export function OrdersView({ onOpenInvoice }: OrdersViewProps) {
   const [otpError, setOtpError] = useState('');
   const [otpMaskedPhone, setOtpMaskedPhone] = useState('');
   const [otpSmsConfigured, setOtpSmsConfigured] = useState(true);
+  const [otpBackendOffline, setOtpBackendOffline] = useState(false);
   const [otpPreviewCode, setOtpPreviewCode] = useState<string | null>(null);
   const [otpCooldown, setOtpCooldown] = useState(0);
 
@@ -130,6 +169,7 @@ export function OrdersView({ onOpenInvoice }: OrdersViewProps) {
   const sendConfirmOtpRequest = async (order: CustomerOrder) => {
     setOtpSending(true);
     setOtpError('');
+    setOtpBackendOffline(false);
     try {
       const authHeader = await getApiAuthHeader();
       const headers: Record<string, string> = {
@@ -151,6 +191,12 @@ export function OrdersView({ onOpenInvoice }: OrdersViewProps) {
           }),
         }
       );
+      const ct = res.headers.get('content-type') || '';
+      if ((res.status === 404 || res.status === 405) && !ct.includes('application/json')) {
+        setOtpBackendOffline(true);
+        setOtpSmsConfigured(false);
+        return;
+      }
       const data = (await res.json().catch(() => ({}))) as {
         ok?: boolean;
         error?: string;
@@ -174,10 +220,25 @@ export function OrdersView({ onOpenInvoice }: OrdersViewProps) {
         notify(`Confirmation code sent to ${data.maskedPhone || order.customerPhone}`, 'success');
       }
     } catch {
-      setOtpError('Network error while sending verification code.');
+      setOtpBackendOffline(true);
+      setOtpSmsConfigured(false);
     } finally {
       setOtpSending(false);
     }
+  };
+
+  const handleDirectConfirmOrder = (order: CustomerOrder) => {
+    const nextStatus: OrderStatus = order.status === 'Pending' ? 'Processing' : order.status;
+    updateOrderStatus(order.id, nextStatus, {
+      phoneConfirmed: true,
+      phoneConfirmedAt: new Date().toISOString(),
+    });
+    notify(`Order ${order.orderNumber} confirmed!`, 'success');
+    setConfirmTarget(null);
+    setViewTarget(null);
+    setOtpCodeInput('');
+    setOtpPreviewCode(null);
+    setOtpBackendOffline(false);
   };
 
   const openConfirmOtpModal = (order: CustomerOrder) => {
@@ -185,6 +246,7 @@ export function OrdersView({ onOpenInvoice }: OrdersViewProps) {
     setOtpCodeInput('');
     setOtpError('');
     setOtpPreviewCode(null);
+    setOtpBackendOffline(false);
     setOtpMaskedPhone(order.customerPhone);
     void sendConfirmOtpRequest(order);
   };
@@ -452,7 +514,7 @@ export function OrdersView({ onOpenInvoice }: OrdersViewProps) {
       ) : (
         <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
           <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse min-w-[900px]">
+            <table className="w-full text-left border-collapse min-w-[980px]">
               <thead>
                 <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-bold uppercase tracking-wide text-slate-600">
                   <th className="py-3 px-4">Order ID</th>
@@ -463,6 +525,7 @@ export function OrdersView({ onOpenInvoice }: OrdersViewProps) {
                   <th className="py-3 px-4 text-center">Confirm</th>
                   <th className="py-3 px-4 text-center">Courier Service</th>
                   <th className="py-3 px-4 text-center">Cancelled</th>
+                  <th className="py-3 px-4 text-center">View</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 text-xs">
@@ -630,6 +693,17 @@ export function OrdersView({ onOpenInvoice }: OrdersViewProps) {
                             Cancelled
                           </button>
                         )}
+                      </td>
+                      <td className="py-3 px-4 text-center whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={() => setViewTarget(order)}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white hover:bg-[#3749BB] text-[#3749BB] hover:text-white border border-[#3749BB]/40 text-xs font-bold transition-colors cursor-pointer"
+                          title="View full order details before confirming"
+                        >
+                          <Eye className="w-3.5 h-3.5" />
+                          <span>View</span>
+                        </button>
                       </td>
                     </tr>
                   );
@@ -881,6 +955,15 @@ export function OrdersView({ onOpenInvoice }: OrdersViewProps) {
                   <RefreshCw className="w-3.5 h-3.5 animate-spin shrink-0" />
                   <span>Sending 6-digit verification code...</span>
                 </div>
+              ) : otpBackendOffline ? (
+                <div className="p-3 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-900 space-y-2">
+                  <p className="font-bold">
+                    এই হোস্টিংয়ে সরাসরি SMS কোড পাঠানো যায় না
+                  </p>
+                  <p className="leading-relaxed">
+                    কাস্টমারকে নিচের বাটনে ক্লিক করে সরাসরি <strong>WhatsApp</strong>-এ অর্ডার কনফার্মেশন মেসেজ পাঠান, অথবা কল করে নিশ্চিত হলে <strong>Confirm Order</strong> বাটনে ক্লিক করুন।
+                  </p>
+                </div>
               ) : otpSmsConfigured ? (
                 <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-xs text-emerald-900">
                   কাস্টমারের ফোন নাম্বারে (<strong>{otpMaskedPhone}</strong>) একটি ৬ সংখ্যার কোড পাঠানো হয়েছে। কোডটি নিচে লিখে কনফার্ম করুন।
@@ -888,10 +971,10 @@ export function OrdersView({ onOpenInvoice }: OrdersViewProps) {
               ) : (
                 <div className="p-3 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-900 space-y-1.5">
                   <p className="font-bold">
-                    লাইভ SMS গেটওয়ে এখনো যুক্ত করা হয়নি
+                    লাইভ SMS গেটওয়ে এখনো সেটআপ করা হয়নি
                   </p>
                   <p className="leading-relaxed">
-                    কাস্টমারের ফোনে সরাসরি SMS পাঠাতে Secrets-এ <code className="px-1 py-0.5 rounded bg-amber-100 font-mono">SMS_PROVIDER</code>, <code className="px-1 py-0.5 rounded bg-amber-100 font-mono">SMS_API_KEY</code> ও <code className="px-1 py-0.5 rounded bg-amber-100 font-mono">SMS_SENDER_ID</code> সেট করুন।
+                    সরাসরি ফোনে SMS পাঠাতে <code className="px-1 py-0.5 rounded bg-amber-100 font-mono">SMS_PROVIDER</code>, <code className="px-1 py-0.5 rounded bg-amber-100 font-mono">SMS_API_KEY</code> ও <code className="px-1 py-0.5 rounded bg-amber-100 font-mono">SMS_SENDER_ID</code> সেট করুন। ততক্ষণ <strong>WhatsApp</strong>-এ কোড পাঠাতে বা নিচে সরাসরি কনফার্ম করতে পারবেন।
                   </p>
                   {otpPreviewCode && (
                     <p className="pt-1 border-t border-amber-200/80">
@@ -904,24 +987,52 @@ export function OrdersView({ onOpenInvoice }: OrdersViewProps) {
                 </div>
               )}
 
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                  Verification Code (৬ সংখ্যার কোড)
-                </label>
-                <input
-                  type="text"
-                  inputMode="numeric"
-                  maxLength={6}
-                  autoFocus
-                  value={otpCodeInput}
-                  onChange={(e) => {
-                    setOtpCodeInput(e.target.value.replace(/\D/g, '').slice(0, 6));
-                    if (otpError) setOtpError('');
-                  }}
-                  placeholder="• • • • • •"
-                  className="w-full px-4 py-2.5 text-center text-xl font-extrabold font-mono-num tracking-[0.45em] border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600 focus:border-emerald-600"
-                />
-              </div>
+              {(otpBackendOffline || !otpSmsConfigured) && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <a
+                    href={buildOrderWhatsAppHref(
+                      confirmTarget,
+                      settings.shopName || 'Best Laptop BD',
+                      otpPreviewCode
+                    )}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 text-xs font-bold text-white bg-[#16A34A] hover:bg-[#15803D] rounded-lg transition-colors"
+                  >
+                    <MessageCircle className="w-4 h-4 shrink-0" />
+                    <span>Send via WhatsApp</span>
+                  </a>
+                  <button
+                    type="button"
+                    onClick={() => handleDirectConfirmOrder(confirmTarget)}
+                    className="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 text-xs font-bold text-white bg-[#3749BB] hover:bg-[#2a3998] rounded-lg transition-colors cursor-pointer"
+                  >
+                    <CheckCircle2 className="w-4 h-4 shrink-0" />
+                    <span>Confirm Directly</span>
+                  </button>
+                </div>
+              )}
+
+              {!otpBackendOffline && (
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                    Verification Code (৬ সংখ্যার কোড)
+                  </label>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    maxLength={6}
+                    autoFocus={otpSmsConfigured}
+                    value={otpCodeInput}
+                    onChange={(e) => {
+                      setOtpCodeInput(e.target.value.replace(/\D/g, '').slice(0, 6));
+                      if (otpError) setOtpError('');
+                    }}
+                    placeholder="• • • • • •"
+                    className="w-full px-4 py-2.5 text-center text-xl font-extrabold font-mono-num tracking-[0.45em] border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600 focus:border-emerald-600"
+                  />
+                </div>
+              )}
 
               {otpError && (
                 <p className="text-xs font-semibold text-red-600 bg-red-50 border border-red-200 rounded-lg px-3 py-2">
@@ -930,17 +1041,27 @@ export function OrdersView({ onOpenInvoice }: OrdersViewProps) {
               )}
 
               <div className="flex items-center justify-between gap-2 pt-1">
-                <button
-                  type="button"
-                  disabled={otpSending || otpCooldown > 0}
-                  onClick={() => void sendConfirmOtpRequest(confirmTarget)}
-                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg disabled:opacity-50 cursor-pointer"
-                >
-                  <RefreshCw className={`w-3.5 h-3.5 ${otpSending ? 'animate-spin' : ''}`} />
-                  <span>
-                    {otpCooldown > 0 ? `Resend (${otpCooldown}s)` : 'Resend Code'}
-                  </span>
-                </button>
+                {!otpBackendOffline ? (
+                  <button
+                    type="button"
+                    disabled={otpSending || otpCooldown > 0}
+                    onClick={() => void sendConfirmOtpRequest(confirmTarget)}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg disabled:opacity-50 cursor-pointer"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${otpSending ? 'animate-spin' : ''}`} />
+                    <span>
+                      {otpCooldown > 0 ? `Resend (${otpCooldown}s)` : 'Resend Code'}
+                    </span>
+                  </button>
+                ) : (
+                  <a
+                    href={`tel:${confirmTarget.customerPhone.replace(/[^+\d]/g, '')}`}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg"
+                  >
+                    <Phone className="w-3.5 h-3.5" />
+                    <span>Call Customer</span>
+                  </a>
+                )}
 
                 <div className="flex items-center gap-2">
                   <button
@@ -950,20 +1071,315 @@ export function OrdersView({ onOpenInvoice }: OrdersViewProps) {
                   >
                     Cancel
                   </button>
-                  <button
-                    type="submit"
-                    disabled={otpVerifying || otpCodeInput.length !== 6}
-                    className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 rounded-lg cursor-pointer"
-                  >
-                    <CheckCircle2 className="w-3.5 h-3.5" />
-                    <span>{otpVerifying ? 'Confirming...' : 'Verify & Confirm'}</span>
-                  </button>
+                  {!otpBackendOffline && (
+                    <button
+                      type="submit"
+                      disabled={otpVerifying || otpCodeInput.length !== 6}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 rounded-lg cursor-pointer"
+                    >
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                      <span>{otpVerifying ? 'Confirming...' : 'Verify & Confirm'}</span>
+                    </button>
+                  )}
                 </div>
               </div>
             </form>
           </div>
         </div>
       )}
+
+      {/* Order Details View Modal */}
+      {viewTarget && (() => {
+        const linkedSale = findOrderSingleSale(viewTarget);
+        const subtotal =
+          viewTarget.subtotal ?? viewTarget.items.reduce((sum, it) => sum + it.lineTotal, 0);
+        const delivery = viewTarget.deliveryCharge ?? 0;
+        const discount = viewTarget.discount ?? 0;
+        return (
+          <div
+            className="fixed inset-0 z-50 bg-slate-900/55 backdrop-blur-[1px] flex items-center justify-center p-4"
+            onClick={() => setViewTarget(null)}
+          >
+            <div
+              className="bg-white rounded-2xl border border-slate-200 shadow-2xl max-w-2xl w-full overflow-hidden"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="px-5 py-4 bg-[#081621] text-white flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="w-9 h-9 rounded-lg bg-white/10 border border-white/15 flex items-center justify-center shrink-0">
+                    <Eye className="w-4 h-4 text-[#EF4A23]" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <h4 className="text-sm font-bold font-mono-num">
+                        {viewTarget.orderNumber}
+                      </h4>
+                      <span
+                        className={`px-2 py-0.5 rounded-md text-[10px] font-bold border ${getOrderStatusBadgeClass(
+                          viewTarget.status
+                        )}`}
+                      >
+                        {viewTarget.status}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-slate-300 mt-0.5">
+                      {formatDateTime(viewTarget.date)}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setViewTarget(null)}
+                  className="p-1.5 rounded-lg text-slate-300 hover:text-white hover:bg-white/10 cursor-pointer shrink-0"
+                  aria-label="Close order details"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="p-5 space-y-4 max-h-[74vh] overflow-y-auto text-xs">
+                {/* Customer & Delivery Info */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 space-y-1.5">
+                    <p className="text-[11px] font-bold uppercase tracking-wide text-slate-500">
+                      Customer Info
+                    </p>
+                    <p className="text-sm font-bold text-slate-900">
+                      {viewTarget.customerName}
+                    </p>
+                    <p className="font-mono-num text-slate-700">
+                      {viewTarget.customerPhone}
+                    </p>
+                    {viewTarget.customerEmail && (
+                      <p className="text-slate-600 break-all">{viewTarget.customerEmail}</p>
+                    )}
+                    <div className="flex flex-wrap gap-2 pt-1">
+                      <a
+                        href={`tel:${viewTarget.customerPhone.replace(/[^+\d]/g, '')}`}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white border border-slate-200 text-slate-700 hover:border-[#3749BB] hover:text-[#3749BB] font-semibold"
+                      >
+                        <Phone className="w-3 h-3" />
+                        <span>Call</span>
+                      </a>
+                      <a
+                        href={buildOrderWhatsAppHref(
+                          viewTarget,
+                          settings.shopName || 'Best Laptop BD'
+                        )}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-semibold"
+                      >
+                        <MessageCircle className="w-3 h-3" />
+                        <span>WhatsApp</span>
+                      </a>
+                    </div>
+                  </div>
+
+                  <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 space-y-1.5">
+                    <p className="text-[11px] font-bold uppercase tracking-wide text-slate-500 flex items-center gap-1">
+                      <MapPin className="w-3.5 h-3.5" />
+                      <span>Delivery Address</span>
+                    </p>
+                    <p className="text-slate-800 leading-relaxed whitespace-pre-wrap">
+                      {viewTarget.address || 'No address provided'}
+                    </p>
+                    {viewTarget.courierName && (
+                      <p className="pt-1 text-teal-700 font-semibold inline-flex items-center gap-1">
+                        <Truck className="w-3.5 h-3.5" />
+                        <span>Courier: {viewTarget.courierName}</span>
+                      </p>
+                    )}
+                  </div>
+                </div>
+
+                {/* Ordered Products */}
+                <div className="rounded-xl border border-slate-200 overflow-hidden">
+                  <div className="px-4 py-2.5 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
+                    <span className="text-[11px] font-bold uppercase tracking-wide text-slate-600 inline-flex items-center gap-1.5">
+                      <Package className="w-3.5 h-3.5" />
+                      <span>Ordered Items ({viewTarget.items.length})</span>
+                    </span>
+                    <span className="text-[11px] font-semibold text-slate-500">
+                      Total Qty: {viewTarget.items.reduce((s, it) => s + it.quantity, 0)}
+                    </span>
+                  </div>
+                  <div className="divide-y divide-slate-100">
+                    {viewTarget.items.map((item, idx) => {
+                      const prod = state.products.find((p) => p.id === item.productId);
+                      return (
+                        <div
+                          key={`${viewTarget.id}_item_${idx}`}
+                          className="px-4 py-3 flex items-center gap-3"
+                        >
+                          {prod?.imageUrl ? (
+                            <img
+                              src={prod.imageUrl}
+                              alt={item.productName}
+                              className="w-12 h-12 rounded-lg object-cover border border-slate-200 shrink-0 bg-white"
+                            />
+                          ) : (
+                            <div className="w-12 h-12 rounded-lg border border-slate-200 bg-slate-100 flex items-center justify-center shrink-0 text-slate-400">
+                              <Package className="w-5 h-5" />
+                            </div>
+                          )}
+                          <div className="flex-1 min-w-0">
+                            <p className="font-bold text-slate-900 leading-snug">
+                              {item.productName}
+                            </p>
+                            <p className="text-[11px] text-slate-500 mt-0.5">
+                              {item.brand} · {formatBDT(item.unitPrice)} ×{' '}
+                              <span className="font-bold text-slate-800">{item.quantity}</span>
+                            </p>
+                          </div>
+                          <div className="text-right font-extrabold font-mono-num text-slate-900 whitespace-nowrap">
+                            {formatBDT(item.lineTotal)}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Payment & Totals */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="rounded-xl border border-slate-200 p-3.5 space-y-1.5">
+                    <p className="text-[11px] font-bold uppercase tracking-wide text-slate-500 flex items-center gap-1">
+                      <CreditCard className="w-3.5 h-3.5" />
+                      <span>Payment Details</span>
+                    </p>
+                    <p className="text-slate-700">
+                      Method:{' '}
+                      <strong className="text-slate-900">
+                        {viewTarget.paymentMethod || 'Cash'}
+                      </strong>
+                    </p>
+                    <p className="text-slate-700">
+                      Status:{' '}
+                      <strong className="text-slate-900">
+                        {viewTarget.isPaid
+                          ? 'Paid'
+                          : viewTarget.paymentStatus || 'Pending'}
+                      </strong>
+                    </p>
+                    {viewTarget.transactionId && (
+                      <p className="text-slate-700 font-mono-num">
+                        TrxID: <strong className="text-slate-900">{viewTarget.transactionId}</strong>
+                      </p>
+                    )}
+                    {viewTarget.senderPhone && (
+                      <p className="text-slate-700 font-mono-num">
+                        Sender: <strong className="text-slate-900">{viewTarget.senderPhone}</strong>
+                      </p>
+                    )}
+                    {(viewTarget.advanceAmount ?? 0) > 0 && (
+                      <p className="text-emerald-700 font-mono-num">
+                        Advance: <strong>{formatBDT(viewTarget.advanceAmount ?? 0)}</strong>
+                      </p>
+                    )}
+                    {(viewTarget.remainingDue ?? 0) > 0 && (
+                      <p className="text-amber-700 font-mono-num">
+                        Due on Delivery: <strong>{formatBDT(viewTarget.remainingDue ?? 0)}</strong>
+                      </p>
+                    )}
+                  </div>
+
+                  <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 space-y-1.5">
+                    <div className="flex justify-between text-slate-600">
+                      <span>Subtotal</span>
+                      <span className="font-mono-num font-semibold">{formatBDT(subtotal)}</span>
+                    </div>
+                    <div className="flex justify-between text-slate-600">
+                      <span>Delivery Charge</span>
+                      <span className="font-mono-num font-semibold">{formatBDT(delivery)}</span>
+                    </div>
+                    {discount > 0 && (
+                      <div className="flex justify-between text-emerald-700">
+                        <span>
+                          Discount{viewTarget.couponCode ? ` (${viewTarget.couponCode})` : ''}
+                        </span>
+                        <span className="font-mono-num font-semibold">
+                          -{formatBDT(discount)}
+                        </span>
+                      </div>
+                    )}
+                    <div className="pt-2 border-t border-slate-200 flex justify-between text-sm font-extrabold text-slate-900">
+                      <span>Total</span>
+                      <span className="font-mono-num text-[#EF4A23]">
+                        {formatBDT(viewTarget.total)}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                {viewTarget.notes && (
+                  <div className="rounded-xl border border-amber-200 bg-amber-50/70 px-3.5 py-2.5 text-amber-950">
+                    <span className="font-bold">Customer Note: </span>
+                    {viewTarget.notes}
+                  </div>
+                )}
+              </div>
+
+              <div className="px-5 py-3.5 bg-slate-50 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  {linkedSale && !isSalesStaffOnly && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setViewTarget(null);
+                        onOpenInvoice(linkedSale);
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-200 hover:bg-slate-100 rounded-lg cursor-pointer"
+                    >
+                      <FileText className="w-3.5 h-3.5" />
+                      <span>Open Invoice</span>
+                    </button>
+                  )}
+                  {!isReadOnly &&
+                    viewTarget.status !== 'Cancelled' &&
+                    viewTarget.status !== 'Delivered' && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          updateOrderStatus(viewTarget.id, 'Cancelled');
+                          notify(`Order ${viewTarget.orderNumber} cancelled & hidden.`, 'info');
+                          setViewTarget(null);
+                        }}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold text-white bg-red-600 hover:bg-red-700 rounded-lg cursor-pointer"
+                      >
+                        Cancel Order
+                      </button>
+                    )}
+                </div>
+
+                <div className="flex items-center gap-2 ml-auto">
+                  <button
+                    type="button"
+                    onClick={() => setViewTarget(null)}
+                    className="px-4 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-200 hover:bg-slate-100 rounded-lg cursor-pointer"
+                  >
+                    Close
+                  </button>
+                  {!isReadOnly && viewTarget.status === 'Pending' && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const target = viewTarget;
+                        setViewTarget(null);
+                        openConfirmOtpModal(target);
+                      }}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg cursor-pointer"
+                    >
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                      <span>Confirm Order</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Courier Service Name Modal */}
       {courierTarget && (

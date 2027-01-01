@@ -44,7 +44,6 @@ import {
 } from '../utils/format';
 import { OptimizedImage } from './OptimizedImage';
 import { HardwareIllustration } from './HardwareIllustration';
-import { buildOrderWhatsAppUrl } from '../utils/whatsapp';
 
 interface CheckoutViewProps {
   onBackToStorefront: (category?: 'All' | ProductCategory) => void;
@@ -256,7 +255,7 @@ export function CheckoutView({
     cart,
     updateCartQty,
     removeFromCart,
-    placeCustomerOrder,
+    placeCustomerOrderAsync,
     clearCart,
     validateCouponCode,
     notify,
@@ -675,7 +674,7 @@ export function CheckoutView({
     selectedDistrict.nameEn,
   ]);
 
-  const handleConfirmOrder = (e: React.FormEvent) => {
+  const handleConfirmOrder = async (e: React.FormEvent) => {
     e.preventDefault();
     if (submittingLockRef.current || isSubmitting) return;
 
@@ -777,7 +776,7 @@ export function CheckoutView({
         appliedCode ? `Promo: ${appliedCode.code} (-${formatBDT(discountAmount)})` : '',
       ].filter(Boolean);
 
-      const createdOrder = placeCustomerOrder({
+      const orderResult = await placeCustomerOrderAsync({
         customerUid: customerProfile?.uid,
         customerAccountId: customerProfile?.uid,
         customerName: cleanName,
@@ -797,6 +796,13 @@ export function CheckoutView({
         notes: noteParts.join(' | '),
         items: cart,
       });
+
+      if (!orderResult.ok) {
+        notify(orderResult.error, 'error');
+        return;
+      }
+
+      const createdOrder = orderResult.order;
 
       // Trigger confirmation SMS only if SMS is enabled on shop settings
       const smsConfig = settings as unknown as {
@@ -832,13 +838,12 @@ export function CheckoutView({
           orderNumber: createdOrder.orderNumber,
           customerName: cleanName,
           customerPhone: cleanPhone,
+          address: fullAddressText,
+          paymentMethod: mappedPaymentMethod,
+          transactionId: cleanTrxId,
           productSummary: whatsappProductSummary,
           total: createdOrder.total,
           status: 'Pending',
-          trackingUrl:
-            typeof window !== 'undefined'
-              ? `${window.location.origin}/?track=${encodeURIComponent(createdOrder.orderNumber)}`
-              : undefined,
         }),
       }).catch(() => undefined);
 
@@ -1005,66 +1010,36 @@ export function CheckoutView({
               : `আমাদের প্রতিনিধি শীঘ্রই ${orderObj.customerPhone} নম্বরে কল করে অর্ডারটি ভেরিফাই করবেন।`}
           </p>
 
-          {/* Primary Actions: Order Tracking (WhatsApp, Red) + Continue Shopping (Green) + Invoice (Auto PDF) */}
-          {(() => {
-            const firstItemsSummary = orderObj.items
-              .map((it) => `${it.productName} × ${it.quantity}`)
-              .join(', ');
-            const trackingUrl =
-              typeof window !== 'undefined'
-                ? `${window.location.origin}/?track=${encodeURIComponent(orderObj.orderNumber)}`
-                : undefined;
-            const customerWaTrackUrl = buildOrderWhatsAppUrl({
-              customerPhone: orderObj.customerPhone,
-              shopName: settings.shopName || 'Best Laptop BD',
-              orderNumber: orderObj.orderNumber,
-              customerName: orderObj.customerName,
-              productSummary: firstItemsSummary || orderObj.orderNumber,
-              totalText: formatBDT(orderObj.total),
-              status: orderObj.status,
-              courierName: orderObj.courierName,
-              trackingUrl,
-            });
-            return (
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
-                <a
-                  href={customerWaTrackUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="min-h-[48px] px-4 py-3 rounded-xl bg-red-600 hover:bg-red-700 text-white text-sm font-bold inline-flex items-center justify-center gap-2 transition-colors shadow-xs"
-                >
-                  <MessageCircle className="w-4 h-4 shrink-0" />
-                  <span>Order Tracking</span>
-                </a>
+          {/* Primary Actions: Continue Shopping + Invoice */}
+          <div className="pt-1">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <button
+                type="button"
+                onClick={() => {
+                  setPlacedReceipt(null);
+                  try {
+                    sessionStorage.removeItem(LAST_PLACED_ORDER_KEY);
+                  } catch {
+                    // ignore
+                  }
+                  onBackToStorefront('All');
+                }}
+                className="min-h-[48px] px-4 py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer shadow-xs"
+              >
+                <ShoppingBag className="w-4 h-4 shrink-0" />
+                <span>Continue Shopping</span>
+              </button>
 
-                <button
-                  type="button"
-                  onClick={() => {
-                    setPlacedReceipt(null);
-                    try {
-                      sessionStorage.removeItem(LAST_PLACED_ORDER_KEY);
-                    } catch {
-                      // ignore
-                    }
-                    onBackToStorefront('All');
-                  }}
-                  className="min-h-[48px] px-4 py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer shadow-xs"
-                >
-                  <ShoppingBag className="w-4 h-4 shrink-0" />
-                  <span>Continue Shopping</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => onOrderPlacedInvoice(placedReceipt.invoiceSale)}
-                  className="min-h-[48px] px-4 py-3 rounded-xl bg-[#3749BB] hover:bg-[#2a3998] text-white text-sm font-bold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer shadow-xs"
-                >
-                  <ReceiptText className="w-4 h-4 shrink-0" />
-                  <span>Invoice</span>
-                </button>
-              </div>
-            );
-          })()}
+              <button
+                type="button"
+                onClick={() => onOrderPlacedInvoice(placedReceipt.invoiceSale)}
+                className="min-h-[48px] px-4 py-3 rounded-xl bg-[#3749BB] hover:bg-[#2a3998] text-white text-sm font-bold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer shadow-xs"
+              >
+                <ReceiptText className="w-4 h-4 shrink-0" />
+                <span>Invoice</span>
+              </button>
+            </div>
+          </div>
 
           <div className="flex flex-wrap items-center justify-center gap-4 pt-1 text-sm">
             <button
@@ -1076,16 +1051,14 @@ export function CheckoutView({
               <span>অর্ডার স্ট্যাটাস দেখুন</span>
             </button>
 
-            {customerProfile && (
-              <button
-                type="button"
-                onClick={onOpenCustomerAccount}
-                className="min-h-[40px] inline-flex items-center gap-1.5 text-slate-600 hover:text-[#3749BB] font-semibold underline cursor-pointer"
-              >
-                <UserRound className="w-4 h-4" />
-                <span>My Account Orders</span>
-              </button>
-            )}
+            <button
+              type="button"
+              onClick={onOpenCustomerAccount}
+              className="min-h-[40px] inline-flex items-center gap-1.5 text-slate-600 hover:text-[#3749BB] font-semibold underline cursor-pointer"
+            >
+              <UserRound className="w-4 h-4" />
+              <span>আমার অর্ডার হিস্ট্রি (My Orders)</span>
+            </button>
           </div>
         </div>
 
